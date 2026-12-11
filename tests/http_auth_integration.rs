@@ -104,7 +104,7 @@ async fn http_authentication_flow_works() {
     let password = "StrongPassword123!";
 
     let registration_response = client
-        .post("/auth/register")
+        .post("/api/v1/auth/register")
         .header(ContentType::JSON)
         .body(
             json!({
@@ -125,7 +125,7 @@ async fn http_authentication_flow_works() {
 
     // 2. Duplicate registration should fail.
     let duplicate_response = client
-        .post("/auth/register")
+        .post("/api/v1/auth/register")
         .header(ContentType::JSON)
         .body(
             json!({
@@ -146,7 +146,7 @@ async fn http_authentication_flow_works() {
 
     // 3. Login with correct credentials.
     let login_response = client
-        .post("/auth/login")
+        .post("/api/v1/auth/login")
         .header(ContentType::JSON)
         .body(
             json!({
@@ -186,7 +186,7 @@ async fn http_authentication_flow_works() {
 
     // 4. Login with incorrect password should fail.
     let invalid_login_response = client
-        .post("/auth/login")
+        .post("/api/v1/auth/login")
         .header(ContentType::JSON)
         .body(
             json!({
@@ -206,7 +206,7 @@ async fn http_authentication_flow_works() {
 
     // 5. Verify the valid token.
     let verification_response = client
-        .get("/auth/verify")
+        .get("/api/v1/auth/verify")
         .header(Header::new("Authorization", format!("Bearer {}", token)))
         .dispatch()
         .await;
@@ -229,13 +229,13 @@ async fn http_authentication_flow_works() {
     assert_eq!(verification_body["user_id"], user_id.to_string());
 
     // 6. Missing token should return 401.
-    let missing_token_response = client.get("/auth/verify").dispatch().await;
+    let missing_token_response = client.get("/api/v1/auth/verify").dispatch().await;
 
     assert_eq!(missing_token_response.status(), Status::Unauthorized);
 
     // 7. Invalid token should return 401.
     let invalid_token_response = client
-        .get("/auth/verify")
+        .get("/api/v1/auth/verify")
         .header(Header::new("Authorization", "Bearer invalid-token"))
         .dispatch()
         .await;
@@ -244,7 +244,7 @@ async fn http_authentication_flow_works() {
 
     // 8. Refresh the tokens.
     let refresh_response = client
-        .post("/auth/refresh")
+        .post("/api/v1/auth/refresh")
         .header(ContentType::JSON)
         .body(
             json!({
@@ -285,7 +285,7 @@ async fn http_authentication_flow_works() {
 
     // 9. Verify the newly issued access token.
     let refreshed_verification_response = client
-        .get("/auth/verify")
+        .get("/api/v1/auth/verify")
         .header(Header::new(
             "Authorization",
             format!("Bearer {}", new_access_token),
@@ -301,7 +301,7 @@ async fn http_authentication_flow_works() {
 
     // 10. Reusing the original refresh token should be rejected.
     let reuse_response = client
-        .post("/auth/refresh")
+        .post("/api/v1/auth/refresh")
         .header(ContentType::JSON)
         .body(
             json!({
@@ -320,7 +320,7 @@ async fn http_authentication_flow_works() {
 
     // 11. The reuse detection should revoke the entire token family.
     let revoked_family_response = client
-        .post("/auth/refresh")
+        .post("/api/v1/auth/refresh")
         .header(ContentType::JSON)
         .body(
             json!({

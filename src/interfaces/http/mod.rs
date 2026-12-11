@@ -15,7 +15,7 @@ pub fn build_rocket(state: AppState) -> Rocket<Build> {
     rocket::build()
         .manage(state)
         .mount(
-            "/auth",
+            "/api/v1/auth",
             rocket::routes![register, login, verify_token, refresh],
         )
         .mount(

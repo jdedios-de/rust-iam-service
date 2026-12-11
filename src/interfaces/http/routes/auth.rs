@@ -37,7 +37,7 @@ pub struct ApiError {
 
 #[utoipa::path(
     post,
-    path = "/auth/register",
+    path = "/api/v1/auth/register",
     tag = "Authentication",
     request_body(
         content = RegisterRequest,
@@ -125,7 +125,7 @@ pub async fn register(
 
 #[utoipa::path(
     post,
-    path = "/auth/login",
+    path = "/api/v1/auth/login",
     tag = "Authentication",
     request_body(
         content = LoginRequest,
@@ -219,7 +219,7 @@ impl<'r> FromRequest<'r> for AuthorizationToken {
 
 #[utoipa::path(
     get,
-    path = "/auth/verify",
+    path = "/api/v1/auth/verify",
     tag = "Authentication",
     security(
         ("bearer_auth" = [])
@@ -277,7 +277,7 @@ pub async fn verify_token(
 
 #[utoipa::path(
     post,
-    path = "/auth/refresh",
+    path = "/api/v1/auth/refresh",
     tag = "Authentication",
     request_body(
         content = RefreshTokenRequest,
