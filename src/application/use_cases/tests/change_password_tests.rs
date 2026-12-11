@@ -17,8 +17,15 @@ use crate::domain::{
     value_objects::identity_id::IdentityId,
 };
 
+type CredentialState = Arc<Mutex<Option<PasswordCredential>>>;
+
+type RevokedIdentities = Arc<Mutex<Vec<IdentityId>>>;
+
+type ChangePasswordTestUseCase =
+    ChangePassword<FakeCredentialRepository, FakeHasher, FakeRefreshTokenRepository>;
+
 struct FakeCredentialRepository {
-    credential: Arc<Mutex<Option<PasswordCredential>>>,
+    credential: CredentialState,
 }
 
 #[async_trait]
@@ -64,7 +71,7 @@ impl PasswordHasher for FakeHasher {
 }
 
 struct FakeRefreshTokenRepository {
-    revoked_identities: Arc<Mutex<Vec<IdentityId>>>,
+    revoked_identities: RevokedIdentities,
 }
 
 #[async_trait]
@@ -108,9 +115,9 @@ impl RefreshTokenRepository for FakeRefreshTokenRepository {
 fn create_use_case(
     identity_id: IdentityId,
 ) -> (
-    ChangePassword<FakeCredentialRepository, FakeHasher, FakeRefreshTokenRepository>,
-    Arc<Mutex<Option<PasswordCredential>>>,
-    Arc<Mutex<Vec<IdentityId>>>,
+    ChangePasswordTestUseCase,
+    CredentialState,
+    RevokedIdentities,
 ) {
     let credential = PasswordCredential::new(identity_id, "old-hash".to_string()).unwrap();
 
