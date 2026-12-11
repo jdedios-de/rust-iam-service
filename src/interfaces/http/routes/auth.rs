@@ -3,6 +3,7 @@ use rocket::request::{FromRequest, Outcome};
 use rocket::{Request, State, get, http::Status, post, serde::json::Json};
 
 use serde::Serialize;
+use utoipa::ToSchema;
 
 use crate::application::use_cases::refresh_identity::{
     RefreshIdentityCommand, RefreshIdentityError,
@@ -29,11 +30,52 @@ use crate::interfaces::http::{
     dto::{RegisterRequest, RegisterResponse},
 };
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, ToSchema)]
 pub struct ApiError {
     pub error: String,
 }
 
+#[utoipa::path(
+    post,
+    path = "/auth/register",
+    tag = "Authentication",
+    request_body(
+        content = RegisterRequest,
+        example = json!({
+            "user_id": "550e8400-e29b-41d4-a716-446655440000",
+            "email": "user@example.com",
+            "password": "StrongPassword123!"
+        })
+    ),
+    responses(
+        (
+            status = 200,
+            description = "Identity registered successfully",
+            body = RegisterResponse,
+            example = json!({
+                "identity_id": "550e8400-e29b-41d4-a716-446655440001",
+                "message": "Identity registered successfully"
+            })
+        ),
+        (
+            status = 400,
+            description = "Invalid email or password",
+            body = ApiError,
+            example = json!({
+                "error": "Password must contain at least 12 characters"
+            })
+        ),
+        (
+            status = 409,
+            description = "Identity already exists",
+            body = ApiError,
+            example = json!({
+                "error": "Identity already exists"
+            })
+        ),
+        (status = 500, description = "Registration failed", body = ApiError)
+    )
+)]
 #[post("/register", format = "json", data = "<request>")]
 pub async fn register(
     state: &State<AppState>,
@@ -81,6 +123,48 @@ pub async fn register(
     }
 }
 
+#[utoipa::path(
+    post,
+    path = "/auth/login",
+    tag = "Authentication",
+    request_body(
+        content = LoginRequest,
+        example = json!({
+            "email": "user@example.com",
+            "password": "StrongPassword123!"
+        })
+    ),
+    responses(
+        (
+            status = 200,
+            description = "Authentication successful",
+            body = LoginResponse,
+            example = json!({
+                "identity_id": "550e8400-e29b-41d4-a716-446655440001",
+                "user_id": "550e8400-e29b-41d4-a716-446655440000",
+                "access_token": "your-access-token-here",
+                "refresh_token": "your-refresh-token-here",
+                "token_type": "Bearer"
+            })
+        ),
+        (
+            status = 401,
+            description = "Invalid email or password",
+            body = ApiError,
+            example = json!({
+                "error": "Invalid email or password"
+            })
+        ),
+        (
+            status = 500,
+            description = "Authentication service unavailable",
+            body = ApiError,
+            example = json!({
+                "error": "Authentication service unavailable"
+            })
+        )
+    )
+)]
 #[post("/login", format = "json", data = "<request>")]
 pub async fn login(
     state: &State<AppState>,
@@ -133,6 +217,34 @@ impl<'r> FromRequest<'r> for AuthorizationToken {
     }
 }
 
+#[utoipa::path(
+    get,
+    path = "/auth/verify",
+    tag = "Authentication",
+    security(
+        ("bearer_auth" = [])
+    ),
+    responses(
+        (
+            status = 200,
+            description = "Access token is valid",
+            body = VerifyTokenResponse,
+            example = json!({
+                "valid": true,
+                "identity_id": "550e8400-e29b-41d4-a716-446655440001",
+                "user_id": "550e8400-e29b-41d4-a716-446655440000"
+            })
+        ),
+        (
+            status = 401,
+            description = "Missing, invalid, or expired access token",
+            body = ApiError,
+            example = json!({
+                "error": "Invalid or expired access token"
+            })
+        )
+    )
+)]
 #[get("/verify")]
 pub async fn verify_token(
     state: &State<AppState>,
@@ -163,6 +275,40 @@ pub async fn verify_token(
     }
 }
 
+#[utoipa::path(
+    post,
+    path = "/auth/refresh",
+    tag = "Authentication",
+    request_body(
+        content = RefreshTokenRequest,
+        example = json!({
+            "refresh_token": "your-refresh-token-here"
+        })
+    ),
+    responses(
+        (
+            status = 200,
+            description = "Tokens successfully refreshed",
+            body = RefreshTokenResponse,
+            example = json!({
+                "identity_id": "550e8400-e29b-41d4-a716-446655440001",
+                "user_id": "550e8400-e29b-41d4-a716-446655440000",
+                "access_token": "new-access-token-here",
+                "refresh_token": "new-refresh-token-here",
+                "token_type": "Bearer"
+            })
+        ),
+        (
+            status = 401,
+            description = "Refresh token is invalid or expired, or token reuse was detected",
+            body = ApiError,
+            example = json!({
+                "error": "Refresh token reuse detected. Please authenticate again"
+            })
+        ),
+        (status = 500, description = "Authentication service unavailable", body = ApiError)
+    )
+)]
 #[post("/refresh", format = "json", data = "<request>")]
 pub async fn refresh(
     state: &State<AppState>,

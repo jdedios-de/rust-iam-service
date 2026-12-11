@@ -1,16 +1,25 @@
 pub mod app_state;
 pub mod dto;
+pub mod openapi;
 pub mod routes;
 
-use rocket::Build;
-use rocket::Rocket;
+use rocket::{Build, Rocket};
+use utoipa::OpenApi;
+use utoipa_swagger_ui::SwaggerUi;
 
 use app_state::AppState;
+use openapi::ApiDoc;
 use routes::auth::{login, refresh, register, verify_token};
 
 pub fn build_rocket(state: AppState) -> Rocket<Build> {
-    rocket::build().manage(state).mount(
-        "/auth",
-        rocket::routes![register, login, verify_token, refresh],
-    )
+    rocket::build()
+        .manage(state)
+        .mount(
+            "/auth",
+            rocket::routes![register, login, verify_token, refresh],
+        )
+        .mount(
+            "/",
+            SwaggerUi::new("/swagger-ui/<_..>").url("/api-docs/openapi.json", ApiDoc::openapi()),
+        )
 }

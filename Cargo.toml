@@ -27,14 +27,12 @@ argon2 = "0.5"
 jsonwebtoken = "9"
 rand = "0.8"
 sha2 = "0.10"
-secrecy = { version = "0.10", features = ["serde"] }
 
 # Async support
 async-trait = "0.1"
 tokio = { version = "1", features = ["full"] }
 
 # Validation and domain errors
-validator = { version = "0.18", features = ["derive"] }
 thiserror = "2"
 
 # IDs and timestamps
@@ -44,6 +42,9 @@ chrono = { version = "0.4", features = ["serde"] }
 # Configuration and logging
 dotenvy = "0.15"
 tracing = "0.1"
-tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+# API documentation
+utoipa = { version = "6", features = ["rocket_extras", "uuid"] }
+utoipa-swagger-ui = { version = "10", features = ["rocket"] }
 
 [dev-dependencies]
