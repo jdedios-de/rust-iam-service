@@ -9,14 +9,14 @@ use utoipa_swagger_ui::SwaggerUi;
 
 use app_state::AppState;
 use openapi::ApiDoc;
-use routes::auth::{login, refresh, register, verify_token};
+use routes::auth::{login, logout, refresh, register, verify_token};
 
 pub fn build_rocket(state: AppState) -> Rocket<Build> {
     rocket::build()
         .manage(state)
         .mount(
             "/api/v1/auth",
-            rocket::routes![register, login, verify_token, refresh],
+            rocket::routes![register, login, verify_token, refresh, logout],
         )
         .mount(
             "/",

@@ -7,8 +7,8 @@ use uuid::Uuid;
 
 use rust_iam_service::{
     application::use_cases::{
-        authenticate_identity::AuthenticateIdentity, refresh_identity::RefreshIdentity,
-        register_identity::RegisterIdentity,
+        authenticate_identity::AuthenticateIdentity, logout_identity::LogoutIdentity,
+        refresh_identity::RefreshIdentity, register_identity::RegisterIdentity,
     },
     infrastructure::{
         persistence::postgres::{
@@ -85,10 +85,16 @@ async fn http_authentication_flow_works() {
         chrono::Duration::days(30),
     ));
 
+    let logout_identity = Arc::new(LogoutIdentity::new(
+        PostgresRefreshTokenRepository::new(pool.clone()),
+        SecureRefreshTokenGenerator,
+    ));
+
     let state = AppState {
         register_identity,
         authenticate_identity,
         refresh_identity,
+        logout_identity,
         token_verifier,
     };
 
@@ -299,7 +305,45 @@ async fn http_authentication_flow_works() {
         "New access token should be accepted"
     );
 
-    // 10. Reusing the original refresh token should be rejected.
+    // 10. Log out and revoke the newly issued refresh token.
+    let logout_response = client
+        .post("/api/v1/auth/logout")
+        .header(ContentType::JSON)
+        .body(
+            json!({
+                "refresh_token": new_refresh_token
+            })
+            .to_string(),
+        )
+        .dispatch()
+        .await;
+
+    assert_eq!(
+        logout_response.status(),
+        Status::NoContent,
+        "Logout should succeed"
+    );
+
+    // 11. The logged-out refresh token must no longer work.
+    let logged_out_refresh_response = client
+        .post("/api/v1/auth/refresh")
+        .header(ContentType::JSON)
+        .body(
+            json!({
+                "refresh_token": new_refresh_token
+            })
+            .to_string(),
+        )
+        .dispatch()
+        .await;
+
+    assert_eq!(
+        logged_out_refresh_response.status(),
+        Status::Unauthorized,
+        "A logged-out refresh token should be rejected"
+    );
+
+    // 12. Reusing the original refresh token should be rejected.
     let reuse_response = client
         .post("/api/v1/auth/refresh")
         .header(ContentType::JSON)
@@ -318,7 +362,7 @@ async fn http_authentication_flow_works() {
         "Reusing an old refresh token should return 401"
     );
 
-    // 11. The reuse detection should revoke the entire token family.
+    // 13. The reuse detection should revoke the entire token family.
     let revoked_family_response = client
         .post("/api/v1/auth/refresh")
         .header(ContentType::JSON)

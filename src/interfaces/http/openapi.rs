@@ -7,7 +7,7 @@ use super::dto::{
 };
 
 use super::routes::auth::{
-    __path_login, __path_refresh, __path_register, __path_verify_token, ApiError,
+    __path_login, __path_logout, __path_refresh, __path_register, __path_verify_token, ApiError,
 };
 
 #[derive(OpenApi)]
@@ -16,7 +16,8 @@ use super::routes::auth::{
         register,
         login,
         verify_token,
-        refresh
+        refresh,
+        logout
     ),
     components(
         schemas(

@@ -19,6 +19,8 @@ use crate::application::use_cases::authenticate_identity::{
     AuthenticateIdentityCommand, AuthenticateIdentityError,
 };
 
+use crate::application::use_cases::logout_identity::{LogoutIdentityCommand, LogoutIdentityError};
+
 use crate::interfaces::http::dto::{LoginRequest, LoginResponse};
 
 use crate::application::use_cases::register_identity::{
@@ -345,6 +347,41 @@ pub async fn refresh(
             Status::InternalServerError,
             Json(ApiError {
                 error: "Authentication service unavailable".to_string(),
+            }),
+        )),
+    }
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/v1/auth/logout",
+    tag = "Authentication",
+    request_body(
+        content = RefreshTokenRequest,
+        example = json!({
+            "refresh_token": "your-refresh-token-here"
+        })
+    ),
+    responses(
+        (status = 204, description = "Logout successful; refresh token revoked"),
+        (status = 500, description = "Logout service unavailable", body = ApiError)
+    )
+)]
+#[post("/logout", format = "json", data = "<request>")]
+pub async fn logout(
+    state: &State<AppState>,
+    request: Json<RefreshTokenRequest>,
+) -> Result<Status, (Status, Json<ApiError>)> {
+    let command = LogoutIdentityCommand {
+        refresh_token: request.refresh_token.clone(),
+    };
+
+    match state.logout_identity.execute(command).await {
+        Ok(()) => Ok(Status::NoContent),
+        Err(LogoutIdentityError::ServiceUnavailable) => Err((
+            Status::InternalServerError,
+            Json(ApiError {
+                error: "Logout service unavailable".to_string(),
             }),
         )),
     }

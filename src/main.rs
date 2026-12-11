@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use rust_iam_service::application::use_cases::logout_identity::LogoutIdentity;
 use rust_iam_service::application::use_cases::refresh_identity::RefreshIdentity;
 use rust_iam_service::infrastructure::{
     persistence::postgres::refresh_token_repository::PostgresRefreshTokenRepository,
@@ -95,10 +96,16 @@ async fn main() -> Result<(), Box<rocket::Error>> {
         chrono::Duration::days(30),
     ));
 
+    let logout_identity = Arc::new(LogoutIdentity::new(
+        PostgresRefreshTokenRepository::new(pool.clone()),
+        SecureRefreshTokenGenerator,
+    ));
+
     let state = AppState {
         register_identity,
         authenticate_identity,
         refresh_identity,
+        logout_identity,
         token_verifier,
     };
     println!("Identity registration initialized successfully!");

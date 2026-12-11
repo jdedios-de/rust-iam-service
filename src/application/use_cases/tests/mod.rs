@@ -158,4 +158,5 @@ async fn registration_rejects_duplicate_identity() {
 }
 
 mod authenticate_identity_tests;
+mod logout_identity_tests;
 mod refresh_identity_tests;
