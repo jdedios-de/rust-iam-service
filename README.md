@@ -1,5 +1,6 @@
 # Rust IAM Service
 
+<img width="1536" height="1024" alt="image" src="https://github.com/user-attachments/assets/9cca21b4-c29d-4151-a2c0-175ff06e5a8d" />
 A backend Identity and Access Management (IAM) REST API built with Rust, Rocket, PostgreSQL, and SQLx, following Clean Architecture principles.
 
 The project focuses on secure identity registration, authentication, JWT access tokens, refresh-token rotation, and logout through refresh-token revocation.
