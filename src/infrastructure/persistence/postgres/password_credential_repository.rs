@@ -1,0 +1,134 @@
+use async_trait::async_trait;
+use sqlx::{PgPool, Row};
+
+use crate::application::ports::password_credential_repository::{
+    PasswordCredentialRepository, PasswordCredentialRepositoryError,
+};
+
+use crate::domain::{
+    entities::password_credential::PasswordCredential, value_objects::identity_id::IdentityId,
+};
+
+pub struct PostgresPasswordCredentialRepository {
+    pool: PgPool,
+}
+
+impl PostgresPasswordCredentialRepository {
+    pub fn new(pool: PgPool) -> Self {
+        Self { pool }
+    }
+}
+
+#[async_trait]
+impl PasswordCredentialRepository for PostgresPasswordCredentialRepository {
+    async fn save(
+        &self,
+        credential: &PasswordCredential,
+    ) -> Result<(), PasswordCredentialRepositoryError> {
+        sqlx::query(
+            r#"
+            INSERT INTO password_credentials
+                (id, identity_id, password_hash, created_at, updated_at)
+            VALUES ($1, $2, $3, $4, $5)
+            "#,
+        )
+        .bind(credential.id())
+        .bind(credential.identity_id().as_uuid())
+        .bind(credential.password_hash())
+        .bind(credential.created_at())
+        .bind(credential.updated_at())
+        .execute(&self.pool)
+        .await
+        .map_err(|error| {
+            if error
+                .as_database_error()
+                .and_then(|db| db.code())
+                .as_deref()
+                == Some("23505")
+            {
+                PasswordCredentialRepositoryError::AlreadyExists
+            } else {
+                PasswordCredentialRepositoryError::Persistence
+            }
+        })?;
+
+        Ok(())
+    }
+
+    async fn find_by_identity_id(
+        &self,
+        identity_id: &IdentityId,
+    ) -> Result<Option<PasswordCredential>, PasswordCredentialRepositoryError> {
+        let row = sqlx::query(
+            r#"
+            SELECT id, identity_id, password_hash, created_at, updated_at
+            FROM password_credentials
+            WHERE identity_id = $1
+            "#,
+        )
+        .bind(identity_id.as_uuid())
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(|_| PasswordCredentialRepositoryError::Persistence)?;
+
+        match row {
+            Some(row) => {
+                let id: uuid::Uuid = row
+                    .try_get("id")
+                    .map_err(|_| PasswordCredentialRepositoryError::Persistence)?;
+
+                let identity_uuid: uuid::Uuid = row
+                    .try_get("identity_id")
+                    .map_err(|_| PasswordCredentialRepositoryError::Persistence)?;
+
+                let password_hash: String = row
+                    .try_get("password_hash")
+                    .map_err(|_| PasswordCredentialRepositoryError::Persistence)?;
+
+                let created_at: chrono::DateTime<chrono::Utc> = row
+                    .try_get("created_at")
+                    .map_err(|_| PasswordCredentialRepositoryError::Persistence)?;
+
+                let updated_at: chrono::DateTime<chrono::Utc> = row
+                    .try_get("updated_at")
+                    .map_err(|_| PasswordCredentialRepositoryError::Persistence)?;
+
+                let credential = PasswordCredential::from_persistence(
+                    id,
+                    IdentityId::new(identity_uuid),
+                    password_hash,
+                    created_at,
+                    updated_at,
+                );
+
+                Ok(Some(credential))
+            }
+            None => Ok(None),
+        }
+    }
+
+    async fn update(
+        &self,
+        credential: &PasswordCredential,
+    ) -> Result<(), PasswordCredentialRepositoryError> {
+        let result = sqlx::query(
+            r#"
+            UPDATE password_credentials
+            SET password_hash = $2, updated_at = $3
+            WHERE identity_id = $1
+            "#,
+        )
+        .bind(credential.identity_id().as_uuid())
+        .bind(credential.password_hash())
+        .bind(credential.updated_at())
+        .execute(&self.pool)
+        .await
+        .map_err(|_| PasswordCredentialRepositoryError::Persistence)?;
+
+        if result.rows_affected() == 0 {
+            return Err(PasswordCredentialRepositoryError::NotFound);
+        }
+
+        Ok(())
+    }
+}

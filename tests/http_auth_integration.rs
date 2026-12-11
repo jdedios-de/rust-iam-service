@@ -1,0 +1,339 @@
+use std::sync::Arc;
+
+use rocket::http::{ContentType, Header, Status};
+use rocket::local::asynchronous::Client;
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+use rust_iam_service::{
+    application::use_cases::{
+        authenticate_identity::AuthenticateIdentity, refresh_identity::RefreshIdentity,
+        register_identity::RegisterIdentity,
+    },
+    infrastructure::{
+        persistence::postgres::{
+            connection::create_connection_pool, identity_repository::PostgresIdentityRepository,
+            password_credential_repository::PostgresPasswordCredentialRepository,
+            refresh_token_repository::PostgresRefreshTokenRepository,
+            registration_transaction::PostgresRegistrationTransaction,
+        },
+        security::{
+            argon2_password_hasher::Argon2PasswordHasher, jwt_token_issuer::JwtTokenIssuer,
+            jwt_token_verifier::JwtTokenVerifier,
+            refresh_token_generator::SecureRefreshTokenGenerator,
+        },
+    },
+    interfaces::http::{app_state::AppState, build_rocket},
+};
+
+#[tokio::test]
+async fn http_authentication_flow_works() {
+    // Load the isolated test configuration.
+    dotenvy::from_filename(".env.test").expect("Could not load .env.test");
+
+    let database_url = std::env::var("DATABASE_URL").expect("DATABASE_URL must be configured");
+
+    let jwt_secret = std::env::var("JWT_SECRET").expect("JWT_SECRET must be configured");
+
+    let jwt_issuer = std::env::var("JWT_ISSUER").expect("JWT_ISSUER must be configured");
+
+    let expiration_minutes: i64 = std::env::var("JWT_EXPIRATION_MINUTES")
+        .expect("JWT_EXPIRATION_MINUTES must be configured")
+        .parse()
+        .expect("JWT_EXPIRATION_MINUTES must be an integer");
+
+    let pool = create_connection_pool(&database_url)
+        .await
+        .expect("Could not connect to test database");
+
+    sqlx::migrate!("./migrations")
+        .run(&pool)
+        .await
+        .expect("Could not run test database migrations");
+
+    // Build the application state.
+    let registration_transaction = PostgresRegistrationTransaction::new(pool.clone());
+
+    let register_identity = Arc::new(RegisterIdentity::new(
+        registration_transaction,
+        Argon2PasswordHasher,
+    ));
+
+    let identity_repository = PostgresIdentityRepository::new(pool.clone());
+
+    let credential_repository = PostgresPasswordCredentialRepository::new(pool.clone());
+
+    let token_issuer = JwtTokenIssuer::new(&jwt_secret, jwt_issuer.clone(), expiration_minutes);
+
+    let token_verifier = Arc::new(JwtTokenVerifier::new(&jwt_secret, jwt_issuer.clone()));
+
+    let authenticate_identity = Arc::new(AuthenticateIdentity::new(
+        identity_repository,
+        credential_repository,
+        Argon2PasswordHasher,
+        token_issuer,
+        PostgresRefreshTokenRepository::new(pool.clone()),
+        SecureRefreshTokenGenerator,
+        chrono::Duration::days(30),
+    ));
+
+    let refresh_identity = Arc::new(RefreshIdentity::new(
+        PostgresIdentityRepository::new(pool.clone()),
+        PostgresRefreshTokenRepository::new(pool.clone()),
+        SecureRefreshTokenGenerator,
+        JwtTokenIssuer::new(&jwt_secret, jwt_issuer.clone(), expiration_minutes),
+        chrono::Duration::days(30),
+    ));
+
+    let state = AppState {
+        register_identity,
+        authenticate_identity,
+        refresh_identity,
+        token_verifier,
+    };
+
+    let rocket = build_rocket(state);
+
+    let client = Client::tracked(rocket)
+        .await
+        .expect("Could not create Rocket test client");
+
+    // 1. Register an identity.
+    let user_id = Uuid::new_v4();
+    let email = format!("http-test-{}@example.com", Uuid::new_v4());
+    let password = "StrongPassword123!";
+
+    let registration_response = client
+        .post("/auth/register")
+        .header(ContentType::JSON)
+        .body(
+            json!({
+                "user_id": user_id,
+                "email": email,
+                "password": password
+            })
+            .to_string(),
+        )
+        .dispatch()
+        .await;
+
+    assert_eq!(
+        registration_response.status(),
+        Status::Ok,
+        "Registration should succeed"
+    );
+
+    // 2. Duplicate registration should fail.
+    let duplicate_response = client
+        .post("/auth/register")
+        .header(ContentType::JSON)
+        .body(
+            json!({
+                "user_id": user_id,
+                "email": email,
+                "password": password
+            })
+            .to_string(),
+        )
+        .dispatch()
+        .await;
+
+    assert_eq!(
+        duplicate_response.status(),
+        Status::Conflict,
+        "Duplicate registration should return 409"
+    );
+
+    // 3. Login with correct credentials.
+    let login_response = client
+        .post("/auth/login")
+        .header(ContentType::JSON)
+        .body(
+            json!({
+                "email": email,
+                "password": password
+            })
+            .to_string(),
+        )
+        .dispatch()
+        .await;
+
+    assert_eq!(login_response.status(), Status::Ok, "Login should succeed");
+
+    let login_body: Value = serde_json::from_str(
+        &login_response
+            .into_string()
+            .await
+            .expect("Missing login response"),
+    )
+    .expect("Invalid login JSON");
+
+    let token = login_body["access_token"]
+        .as_str()
+        .expect("Access token should exist")
+        .to_string();
+
+    let refresh_token = login_body["refresh_token"]
+        .as_str()
+        .expect("Refresh token should exist")
+        .to_string();
+
+    assert_eq!(login_body["identity_id"].is_string(), true);
+
+    assert_eq!(login_body["token_type"], "Bearer");
+
+    assert_eq!(login_body["user_id"], user_id.to_string());
+
+    // 4. Login with incorrect password should fail.
+    let invalid_login_response = client
+        .post("/auth/login")
+        .header(ContentType::JSON)
+        .body(
+            json!({
+                "email": email,
+                "password": "WrongPassword123!"
+            })
+            .to_string(),
+        )
+        .dispatch()
+        .await;
+
+    assert_eq!(
+        invalid_login_response.status(),
+        Status::Unauthorized,
+        "Incorrect password should return 401"
+    );
+
+    // 5. Verify the valid token.
+    let verification_response = client
+        .get("/auth/verify")
+        .header(Header::new("Authorization", format!("Bearer {}", token)))
+        .dispatch()
+        .await;
+
+    assert_eq!(
+        verification_response.status(),
+        Status::Ok,
+        "Valid token should be accepted"
+    );
+
+    let verification_body: Value = serde_json::from_str(
+        &verification_response
+            .into_string()
+            .await
+            .expect("Missing verification response"),
+    )
+    .expect("Invalid verification JSON");
+
+    assert_eq!(verification_body["valid"], true);
+    assert_eq!(verification_body["user_id"], user_id.to_string());
+
+    // 6. Missing token should return 401.
+    let missing_token_response = client.get("/auth/verify").dispatch().await;
+
+    assert_eq!(missing_token_response.status(), Status::Unauthorized);
+
+    // 7. Invalid token should return 401.
+    let invalid_token_response = client
+        .get("/auth/verify")
+        .header(Header::new("Authorization", "Bearer invalid-token"))
+        .dispatch()
+        .await;
+
+    assert_eq!(invalid_token_response.status(), Status::Unauthorized);
+
+    // 8. Refresh the tokens.
+    let refresh_response = client
+        .post("/auth/refresh")
+        .header(ContentType::JSON)
+        .body(
+            json!({
+                "refresh_token": refresh_token
+            })
+            .to_string(),
+        )
+        .dispatch()
+        .await;
+
+    assert_eq!(
+        refresh_response.status(),
+        Status::Ok,
+        "Refresh should succeed"
+    );
+
+    let refresh_body: Value = serde_json::from_str(
+        &refresh_response
+            .into_string()
+            .await
+            .expect("Missing refresh response"),
+    )
+    .expect("Invalid refresh JSON");
+
+    let new_access_token = refresh_body["access_token"]
+        .as_str()
+        .expect("New access token should exist")
+        .to_string();
+
+    let new_refresh_token = refresh_body["refresh_token"]
+        .as_str()
+        .expect("New refresh token should exist")
+        .to_string();
+
+    assert_ne!(new_refresh_token, refresh_token);
+    assert_eq!(refresh_body["user_id"], user_id.to_string());
+    assert_eq!(refresh_body["token_type"], "Bearer");
+
+    // 9. Verify the newly issued access token.
+    let refreshed_verification_response = client
+        .get("/auth/verify")
+        .header(Header::new(
+            "Authorization",
+            format!("Bearer {}", new_access_token),
+        ))
+        .dispatch()
+        .await;
+
+    assert_eq!(
+        refreshed_verification_response.status(),
+        Status::Ok,
+        "New access token should be accepted"
+    );
+
+    // 10. Reusing the original refresh token should be rejected.
+    let reuse_response = client
+        .post("/auth/refresh")
+        .header(ContentType::JSON)
+        .body(
+            json!({
+                "refresh_token": refresh_token
+            })
+            .to_string(),
+        )
+        .dispatch()
+        .await;
+
+    assert_eq!(
+        reuse_response.status(),
+        Status::Unauthorized,
+        "Reusing an old refresh token should return 401"
+    );
+
+    // 11. The reuse detection should revoke the entire token family.
+    let revoked_family_response = client
+        .post("/auth/refresh")
+        .header(ContentType::JSON)
+        .body(
+            json!({
+                "refresh_token": new_refresh_token
+            })
+            .to_string(),
+        )
+        .dispatch()
+        .await;
+
+    assert_eq!(
+        revoked_family_response.status(),
+        Status::Unauthorized,
+        "The replacement refresh token should be rejected after family revocation"
+    );
+}

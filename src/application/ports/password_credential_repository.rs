@@ -1,0 +1,38 @@
+use async_trait::async_trait;
+use thiserror::Error;
+
+use crate::domain::entities::password_credential::PasswordCredential;
+use crate::domain::value_objects::identity_id::IdentityId;
+
+#[derive(Debug, Error)]
+pub enum PasswordCredentialRepositoryError {
+    #[error("Password credential already exists")]
+    AlreadyExists,
+
+    #[error("Password credential not found")]
+    NotFound,
+
+    #[error("Password credential persistence operation failed")]
+    Persistence,
+
+    #[error("Unexpected password credential repository error")]
+    Unexpected,
+}
+
+#[async_trait]
+pub trait PasswordCredentialRepository: Send + Sync {
+    async fn save(
+        &self,
+        credential: &PasswordCredential,
+    ) -> Result<(), PasswordCredentialRepositoryError>;
+
+    async fn find_by_identity_id(
+        &self,
+        identity_id: &IdentityId,
+    ) -> Result<Option<PasswordCredential>, PasswordCredentialRepositoryError>;
+
+    async fn update(
+        &self,
+        credential: &PasswordCredential,
+    ) -> Result<(), PasswordCredentialRepositoryError>;
+}

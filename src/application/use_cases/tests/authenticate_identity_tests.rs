@@ -1,0 +1,341 @@
+use async_trait::async_trait;
+use chrono::Duration;
+use uuid::Uuid;
+
+use crate::application::ports::{
+    refresh_token_generator::{
+        GeneratedRefreshToken, RefreshTokenGenerationError, RefreshTokenGenerator,
+    },
+    refresh_token_repository::{RefreshTokenRepository, RefreshTokenRepositoryError},
+};
+
+use crate::domain::entities::refresh_token::RefreshToken;
+
+use crate::application::ports::token_issuer::{TokenIssuer, TokenIssuerError};
+
+use crate::application::ports::{
+    identity_repository::{IdentityRepository, IdentityRepositoryError},
+    password_credential_repository::{
+        PasswordCredentialRepository, PasswordCredentialRepositoryError,
+    },
+    password_hasher::{PasswordHasher, PasswordHasherError},
+};
+
+use crate::application::use_cases::authenticate_identity::{
+    AuthenticateIdentity, AuthenticateIdentityCommand, AuthenticateIdentityError,
+};
+
+use crate::domain::{
+    entities::{identity::Identity, password_credential::PasswordCredential},
+    value_objects::{
+        email_address::EmailAddress, identity_id::IdentityId, identity_status::IdentityStatus,
+        user_id::UserId,
+    },
+};
+
+struct FakeIdentityRepository {
+    identity: Option<Identity>,
+}
+
+#[async_trait]
+impl IdentityRepository for FakeIdentityRepository {
+    async fn save(&self, _identity: &Identity) -> Result<(), IdentityRepositoryError> {
+        Ok(())
+    }
+
+    async fn find_by_id(
+        &self,
+        _id: &IdentityId,
+    ) -> Result<Option<Identity>, IdentityRepositoryError> {
+        Ok(self.identity.clone())
+    }
+
+    async fn find_by_user_id(
+        &self,
+        _user_id: &UserId,
+    ) -> Result<Option<Identity>, IdentityRepositoryError> {
+        Ok(self.identity.clone())
+    }
+
+    async fn find_by_email(
+        &self,
+        _email: &EmailAddress,
+    ) -> Result<Option<Identity>, IdentityRepositoryError> {
+        Ok(self.identity.clone())
+    }
+
+    async fn update(&self, _identity: &Identity) -> Result<(), IdentityRepositoryError> {
+        Ok(())
+    }
+}
+
+struct FakePasswordCredentialRepository {
+    credential: Option<PasswordCredential>,
+}
+
+#[async_trait]
+impl PasswordCredentialRepository for FakePasswordCredentialRepository {
+    async fn save(
+        &self,
+        _credential: &PasswordCredential,
+    ) -> Result<(), PasswordCredentialRepositoryError> {
+        Ok(())
+    }
+
+    async fn find_by_identity_id(
+        &self,
+        _identity_id: &IdentityId,
+    ) -> Result<Option<PasswordCredential>, PasswordCredentialRepositoryError> {
+        Ok(self.credential.clone())
+    }
+
+    async fn update(
+        &self,
+        _credential: &PasswordCredential,
+    ) -> Result<(), PasswordCredentialRepositoryError> {
+        Ok(())
+    }
+}
+
+struct FakeAuthenticationHasher;
+
+#[async_trait]
+impl PasswordHasher for FakeAuthenticationHasher {
+    async fn hash(&self, _password: &str) -> Result<String, PasswordHasherError> {
+        Ok("fake-password-hash".to_string())
+    }
+
+    async fn verify(
+        &self,
+        password: &str,
+        password_hash: &str,
+    ) -> Result<bool, PasswordHasherError> {
+        Ok(password == "correct-password" && password_hash == "fake-password-hash")
+    }
+}
+
+struct FakeTokenIssuer;
+
+impl TokenIssuer for FakeTokenIssuer {
+    fn issue(&self, _identity_id: Uuid, _user_id: Uuid) -> Result<String, TokenIssuerError> {
+        Ok("fake-access-token".to_string())
+    }
+}
+
+struct FakeRefreshTokenRepository;
+
+#[async_trait]
+impl RefreshTokenRepository for FakeRefreshTokenRepository {
+    async fn save(&self, _token: &RefreshToken) -> Result<(), RefreshTokenRepositoryError> {
+        Ok(())
+    }
+
+    async fn rotate(
+        &self,
+        _old_token_hash: &[u8],
+        _new_token: &RefreshToken,
+    ) -> Result<RefreshToken, RefreshTokenRepositoryError> {
+        unimplemented!()
+    }
+
+    async fn find_by_hash(
+        &self,
+        _token_hash: &[u8],
+    ) -> Result<Option<RefreshToken>, RefreshTokenRepositoryError> {
+        Ok(None)
+    }
+
+    async fn revoke(&self, _token_id: &Uuid) -> Result<(), RefreshTokenRepositoryError> {
+        Ok(())
+    }
+
+    async fn revoke_family(&self, _family_id: &Uuid) -> Result<(), RefreshTokenRepositoryError> {
+        Ok(())
+    }
+
+    async fn revoke_all_for_identity(
+        &self,
+        _identity_id: &IdentityId,
+    ) -> Result<(), RefreshTokenRepositoryError> {
+        Ok(())
+    }
+}
+
+struct FakeRefreshTokenGenerator;
+
+impl RefreshTokenGenerator for FakeRefreshTokenGenerator {
+    fn generate(&self) -> Result<GeneratedRefreshToken, RefreshTokenGenerationError> {
+        Ok(GeneratedRefreshToken::new(
+            "fake-refresh-token".to_string(),
+            vec![1; 32],
+        ))
+    }
+
+    fn hash(&self, _raw_token: &str) -> Vec<u8> {
+        vec![1; 32]
+    }
+}
+
+fn create_authentication_use_case() -> AuthenticateIdentity<
+    FakeIdentityRepository,
+    FakePasswordCredentialRepository,
+    FakeAuthenticationHasher,
+    FakeTokenIssuer,
+    FakeRefreshTokenRepository,
+    FakeRefreshTokenGenerator,
+> {
+    let user_id = UserId::new(Uuid::new_v4());
+    let email = EmailAddress::new("test@example.com".to_string()).unwrap();
+
+    let identity = Identity::new(user_id, email);
+    let credential =
+        PasswordCredential::new(identity.id(), "fake-password-hash".to_string()).unwrap();
+
+    AuthenticateIdentity::new(
+        FakeIdentityRepository {
+            identity: Some(identity),
+        },
+        FakePasswordCredentialRepository {
+            credential: Some(credential),
+        },
+        FakeAuthenticationHasher,
+        FakeTokenIssuer,
+        FakeRefreshTokenRepository,
+        FakeRefreshTokenGenerator,
+        Duration::days(30),
+    )
+}
+
+fn create_authentication_use_case_with_status(
+    status: IdentityStatus,
+) -> AuthenticateIdentity<
+    FakeIdentityRepository,
+    FakePasswordCredentialRepository,
+    FakeAuthenticationHasher,
+    FakeTokenIssuer,
+    FakeRefreshTokenRepository,
+    FakeRefreshTokenGenerator,
+> {
+    let user_id = UserId::new(Uuid::new_v4());
+    let email = EmailAddress::new("test@example.com".to_string()).unwrap();
+
+    let mut identity = Identity::new(user_id, email);
+
+    match status {
+        IdentityStatus::Locked => identity.lock(),
+        IdentityStatus::Disabled => identity.disable(),
+        IdentityStatus::Active => identity.activate(),
+    }
+
+    let credential =
+        PasswordCredential::new(identity.id(), "fake-password-hash".to_string()).unwrap();
+
+    AuthenticateIdentity::new(
+        FakeIdentityRepository {
+            identity: Some(identity),
+        },
+        FakePasswordCredentialRepository {
+            credential: Some(credential),
+        },
+        FakeAuthenticationHasher,
+        FakeTokenIssuer,
+        FakeRefreshTokenRepository,
+        FakeRefreshTokenGenerator,
+        Duration::days(30),
+    )
+}
+
+#[tokio::test]
+async fn authentication_succeeds_with_valid_credentials() {
+    let use_case = create_authentication_use_case();
+
+    let result = use_case
+        .execute(AuthenticateIdentityCommand {
+            email: "test@example.com".to_string(),
+            password: "correct-password".to_string(),
+        })
+        .await;
+
+    assert!(result.is_ok());
+
+    let authentication = result.unwrap();
+
+    assert_ne!(authentication.identity_id, Uuid::nil());
+    assert_ne!(authentication.user_id, Uuid::nil());
+}
+
+#[tokio::test]
+async fn authentication_rejects_incorrect_password() {
+    let use_case = create_authentication_use_case();
+
+    let result = use_case
+        .execute(AuthenticateIdentityCommand {
+            email: "test@example.com".to_string(),
+            password: "wrong-password".to_string(),
+        })
+        .await;
+
+    assert!(matches!(
+        result,
+        Err(AuthenticateIdentityError::InvalidCredentials)
+    ));
+}
+
+#[tokio::test]
+async fn authentication_rejects_unknown_identity() {
+    let use_case = AuthenticateIdentity::new(
+        FakeIdentityRepository { identity: None },
+        FakePasswordCredentialRepository { credential: None },
+        FakeAuthenticationHasher,
+        FakeTokenIssuer,
+        FakeRefreshTokenRepository,
+        FakeRefreshTokenGenerator,
+        Duration::days(30),
+    );
+
+    let result = use_case
+        .execute(AuthenticateIdentityCommand {
+            email: "unknown@example.com".to_string(),
+            password: "correct-password".to_string(),
+        })
+        .await;
+
+    assert!(matches!(
+        result,
+        Err(AuthenticateIdentityError::InvalidCredentials)
+    ));
+}
+
+#[tokio::test]
+async fn authentication_rejects_locked_identity() {
+    let use_case = create_authentication_use_case_with_status(IdentityStatus::Locked);
+
+    let result = use_case
+        .execute(AuthenticateIdentityCommand {
+            email: "test@example.com".to_string(),
+            password: "correct-password".to_string(),
+        })
+        .await;
+
+    assert!(matches!(
+        result,
+        Err(AuthenticateIdentityError::InvalidCredentials)
+    ));
+}
+
+#[tokio::test]
+async fn authentication_rejects_disabled_identity() {
+    let use_case = create_authentication_use_case_with_status(IdentityStatus::Disabled);
+
+    let result = use_case
+        .execute(AuthenticateIdentityCommand {
+            email: "test@example.com".to_string(),
+            password: "correct-password".to_string(),
+        })
+        .await;
+
+    assert!(matches!(
+        result,
+        Err(AuthenticateIdentityError::InvalidCredentials)
+    ));
+}

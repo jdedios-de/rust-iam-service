@@ -1,0 +1,14 @@
+
+/target/
+
+# Environment and secrets
+.env
+.env.*
+!.env.example
+
+# macOS
+.DS_Store
+
+# IDEs and editors
+.idea/
+.vscode/

@@ -1,0 +1,189 @@
+use chrono::{Duration, Utc};
+use thiserror::Error;
+use uuid::Uuid;
+
+use crate::application::ports::{
+    identity_repository::{IdentityRepository, IdentityRepositoryError},
+    password_credential_repository::{
+        PasswordCredentialRepository, PasswordCredentialRepositoryError,
+    },
+    password_hasher::{PasswordHasher, PasswordHasherError},
+    refresh_token_generator::{RefreshTokenGenerationError, RefreshTokenGenerator},
+    refresh_token_repository::{RefreshTokenRepository, RefreshTokenRepositoryError},
+    token_issuer::{TokenIssuer, TokenIssuerError},
+};
+use crate::domain::{
+    entities::refresh_token::RefreshToken, value_objects::email_address::EmailAddress,
+};
+
+#[derive(Debug)]
+pub struct AuthenticateIdentityCommand {
+    pub email: String,
+    pub password: String,
+}
+
+#[derive(Debug)]
+pub struct AuthenticateIdentityResult {
+    pub identity_id: Uuid,
+    pub user_id: Uuid,
+    pub access_token: String,
+    pub refresh_token: String,
+}
+
+#[derive(Debug, Error)]
+pub enum AuthenticateIdentityError {
+    #[error("Invalid email or password")]
+    InvalidCredentials,
+
+    #[error("Authentication service unavailable")]
+    AuthenticationUnavailable,
+}
+
+pub struct AuthenticateIdentity<
+    IdentityRepo,
+    CredentialRepo,
+    Hasher,
+    Issuer,
+    RefreshRepo,
+    Generator,
+> {
+    identity_repository: IdentityRepo,
+    credential_repository: CredentialRepo,
+    password_hasher: Hasher,
+    token_issuer: Issuer,
+    refresh_token_repository: RefreshRepo,
+    refresh_token_generator: Generator,
+    refresh_token_lifetime: Duration,
+}
+
+impl<IdentityRepo, CredentialRepo, Hasher, Issuer, RefreshRepo, Generator>
+    AuthenticateIdentity<IdentityRepo, CredentialRepo, Hasher, Issuer, RefreshRepo, Generator>
+where
+    IdentityRepo: IdentityRepository,
+    CredentialRepo: PasswordCredentialRepository,
+    Hasher: PasswordHasher,
+    Issuer: TokenIssuer,
+    RefreshRepo: RefreshTokenRepository,
+    Generator: RefreshTokenGenerator,
+{
+    pub fn new(
+        identity_repository: IdentityRepo,
+        credential_repository: CredentialRepo,
+        password_hasher: Hasher,
+        token_issuer: Issuer,
+        refresh_token_repository: RefreshRepo,
+        refresh_token_generator: Generator,
+        refresh_token_lifetime: Duration,
+    ) -> Self {
+        Self {
+            identity_repository,
+            credential_repository,
+            password_hasher,
+            token_issuer,
+            refresh_token_repository,
+            refresh_token_generator,
+            refresh_token_lifetime,
+        }
+    }
+
+    pub async fn execute(
+        &self,
+        command: AuthenticateIdentityCommand,
+    ) -> Result<AuthenticateIdentityResult, AuthenticateIdentityError> {
+        if self.refresh_token_lifetime <= Duration::zero() {
+            return Err(AuthenticateIdentityError::AuthenticationUnavailable);
+        }
+
+        let email = EmailAddress::new(command.email)
+            .map_err(|_| AuthenticateIdentityError::InvalidCredentials)?;
+
+        let identity = self
+            .identity_repository
+            .find_by_email(&email)
+            .await
+            .map_err(map_identity_error)?
+            .ok_or(AuthenticateIdentityError::InvalidCredentials)?;
+
+        if !identity.can_authenticate() {
+            return Err(AuthenticateIdentityError::InvalidCredentials);
+        }
+
+        let credential = self
+            .credential_repository
+            .find_by_identity_id(&identity.id())
+            .await
+            .map_err(map_credential_error)?
+            .ok_or(AuthenticateIdentityError::InvalidCredentials)?;
+
+        let password_matches = self
+            .password_hasher
+            .verify(&command.password, credential.password_hash())
+            .await
+            .map_err(map_password_error)?;
+
+        if !password_matches {
+            return Err(AuthenticateIdentityError::InvalidCredentials);
+        }
+
+        let identity_id = identity.id().as_uuid();
+        let user_id = identity.user_id().as_uuid();
+
+        let access_token = self
+            .token_issuer
+            .issue(identity_id, user_id)
+            .map_err(map_token_error)?;
+
+        let generated = self
+            .refresh_token_generator
+            .generate()
+            .map_err(map_refresh_generation_error)?;
+
+        let family_id = Uuid::new_v4();
+
+        let refresh_token = RefreshToken::new(
+            identity.id(),
+            generated.token_hash().to_vec(),
+            family_id,
+            Utc::now() + self.refresh_token_lifetime,
+        )
+        .map_err(|_| AuthenticateIdentityError::AuthenticationUnavailable)?;
+
+        let raw_refresh_token = generated.raw_token().to_string();
+
+        self.refresh_token_repository
+            .save(&refresh_token)
+            .await
+            .map_err(map_refresh_repository_error)?;
+
+        Ok(AuthenticateIdentityResult {
+            identity_id,
+            user_id,
+            access_token,
+            refresh_token: raw_refresh_token,
+        })
+    }
+}
+
+fn map_identity_error(_: IdentityRepositoryError) -> AuthenticateIdentityError {
+    AuthenticateIdentityError::AuthenticationUnavailable
+}
+
+fn map_credential_error(_: PasswordCredentialRepositoryError) -> AuthenticateIdentityError {
+    AuthenticateIdentityError::AuthenticationUnavailable
+}
+
+fn map_password_error(_: PasswordHasherError) -> AuthenticateIdentityError {
+    AuthenticateIdentityError::AuthenticationUnavailable
+}
+
+fn map_token_error(_: TokenIssuerError) -> AuthenticateIdentityError {
+    AuthenticateIdentityError::AuthenticationUnavailable
+}
+
+fn map_refresh_generation_error(_: RefreshTokenGenerationError) -> AuthenticateIdentityError {
+    AuthenticateIdentityError::AuthenticationUnavailable
+}
+
+fn map_refresh_repository_error(_: RefreshTokenRepositoryError) -> AuthenticateIdentityError {
+    AuthenticateIdentityError::AuthenticationUnavailable
+}

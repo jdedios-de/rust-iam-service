@@ -1,0 +1,47 @@
+use std::sync::Arc;
+
+use crate::application::use_cases::{
+    authenticate_identity::AuthenticateIdentity, refresh_identity::RefreshIdentity,
+    register_identity::RegisterIdentity,
+};
+
+use crate::infrastructure::{
+    persistence::postgres::{
+        identity_repository::PostgresIdentityRepository,
+        password_credential_repository::PostgresPasswordCredentialRepository,
+        refresh_token_repository::PostgresRefreshTokenRepository,
+        registration_transaction::PostgresRegistrationTransaction,
+    },
+    security::{
+        argon2_password_hasher::Argon2PasswordHasher, jwt_token_issuer::JwtTokenIssuer,
+        jwt_token_verifier::JwtTokenVerifier, refresh_token_generator::SecureRefreshTokenGenerator,
+    },
+};
+
+pub type RegistrationUseCase =
+    RegisterIdentity<PostgresRegistrationTransaction, Argon2PasswordHasher>;
+
+pub type TokenVerificationService = JwtTokenVerifier;
+
+pub type AuthenticationUseCase = AuthenticateIdentity<
+    PostgresIdentityRepository,
+    PostgresPasswordCredentialRepository,
+    Argon2PasswordHasher,
+    JwtTokenIssuer,
+    PostgresRefreshTokenRepository,
+    SecureRefreshTokenGenerator,
+>;
+
+pub type RefreshUseCase = RefreshIdentity<
+    PostgresIdentityRepository,
+    PostgresRefreshTokenRepository,
+    SecureRefreshTokenGenerator,
+    JwtTokenIssuer,
+>;
+
+pub struct AppState {
+    pub register_identity: Arc<RegistrationUseCase>,
+    pub authenticate_identity: Arc<AuthenticationUseCase>,
+    pub refresh_identity: Arc<RefreshUseCase>,
+    pub token_verifier: Arc<TokenVerificationService>,
+}
