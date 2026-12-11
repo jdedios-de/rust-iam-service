@@ -2,12 +2,13 @@ use utoipa::openapi::security::{HttpAuthScheme, HttpBuilder, SecurityScheme};
 use utoipa::{Modify, OpenApi};
 
 use super::dto::{
-    LoginRequest, LoginResponse, RefreshTokenRequest, RefreshTokenResponse, RegisterRequest,
-    RegisterResponse, VerifyTokenResponse,
+    ChangePasswordRequest, LoginRequest, LoginResponse, RefreshTokenRequest, RefreshTokenResponse,
+    RegisterRequest, RegisterResponse, VerifyTokenResponse,
 };
 
 use super::routes::auth::{
-    __path_login, __path_logout, __path_refresh, __path_register, __path_verify_token, ApiError,
+    __path_change_password, __path_login, __path_logout, __path_refresh, __path_register,
+    __path_verify_token, ApiError,
 };
 
 #[derive(OpenApi)]
@@ -17,7 +18,8 @@ use super::routes::auth::{
         login,
         verify_token,
         refresh,
-        logout
+        logout,
+        change_password
     ),
     components(
         schemas(
@@ -28,6 +30,7 @@ use super::routes::auth::{
             VerifyTokenResponse,
             RefreshTokenRequest,
             RefreshTokenResponse,
+            ChangePasswordRequest,
             ApiError
         )
     ),

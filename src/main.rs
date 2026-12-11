@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use rust_iam_service::application::use_cases::change_password::ChangePassword;
 use rust_iam_service::application::use_cases::logout_identity::LogoutIdentity;
 use rust_iam_service::application::use_cases::refresh_identity::RefreshIdentity;
 use rust_iam_service::infrastructure::{
@@ -101,11 +102,18 @@ async fn main() -> Result<(), Box<rocket::Error>> {
         SecureRefreshTokenGenerator,
     ));
 
+    let change_password = Arc::new(ChangePassword::new(
+        PostgresPasswordCredentialRepository::new(pool.clone()),
+        Argon2PasswordHasher,
+        PostgresRefreshTokenRepository::new(pool.clone()),
+    ));
+
     let state = AppState {
         register_identity,
         authenticate_identity,
         refresh_identity,
         logout_identity,
+        change_password,
         token_verifier,
     };
     println!("Identity registration initialized successfully!");

@@ -1,8 +1,9 @@
 use std::sync::Arc;
 
 use crate::application::use_cases::{
-    authenticate_identity::AuthenticateIdentity, logout_identity::LogoutIdentity,
-    refresh_identity::RefreshIdentity, register_identity::RegisterIdentity,
+    authenticate_identity::AuthenticateIdentity, change_password::ChangePassword,
+    logout_identity::LogoutIdentity, refresh_identity::RefreshIdentity,
+    register_identity::RegisterIdentity,
 };
 
 use crate::infrastructure::{
@@ -42,10 +43,17 @@ pub type RefreshUseCase = RefreshIdentity<
 pub type LogoutUseCase =
     LogoutIdentity<PostgresRefreshTokenRepository, SecureRefreshTokenGenerator>;
 
+pub type ChangePasswordUseCase = ChangePassword<
+    PostgresPasswordCredentialRepository,
+    Argon2PasswordHasher,
+    PostgresRefreshTokenRepository,
+>;
+
 pub struct AppState {
     pub register_identity: Arc<RegistrationUseCase>,
     pub authenticate_identity: Arc<AuthenticationUseCase>,
     pub refresh_identity: Arc<RefreshUseCase>,
     pub logout_identity: Arc<LogoutUseCase>,
     pub token_verifier: Arc<TokenVerificationService>,
+    pub change_password: Arc<ChangePasswordUseCase>,
 }

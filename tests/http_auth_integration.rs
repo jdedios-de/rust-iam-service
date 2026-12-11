@@ -7,8 +7,9 @@ use uuid::Uuid;
 
 use rust_iam_service::{
     application::use_cases::{
-        authenticate_identity::AuthenticateIdentity, logout_identity::LogoutIdentity,
-        refresh_identity::RefreshIdentity, register_identity::RegisterIdentity,
+        authenticate_identity::AuthenticateIdentity, change_password::ChangePassword,
+        logout_identity::LogoutIdentity, refresh_identity::RefreshIdentity,
+        register_identity::RegisterIdentity,
     },
     infrastructure::{
         persistence::postgres::{
@@ -90,11 +91,18 @@ async fn http_authentication_flow_works() {
         SecureRefreshTokenGenerator,
     ));
 
+    let change_password = Arc::new(ChangePassword::new(
+        PostgresPasswordCredentialRepository::new(pool.clone()),
+        Argon2PasswordHasher,
+        PostgresRefreshTokenRepository::new(pool.clone()),
+    ));
+
     let state = AppState {
         register_identity,
         authenticate_identity,
         refresh_identity,
         logout_identity,
+        change_password,
         token_verifier,
     };
 
@@ -379,5 +387,126 @@ async fn http_authentication_flow_works() {
         revoked_family_response.status(),
         Status::Unauthorized,
         "The replacement refresh token should be rejected after family revocation"
+    );
+
+    // 14. Log in again to obtain fresh tokens for password-change testing.
+    let password_change_login_response = client
+        .post("/api/v1/auth/login")
+        .header(ContentType::JSON)
+        .body(
+            json!({
+                "email": email,
+                "password": password
+            })
+            .to_string(),
+        )
+        .dispatch()
+        .await;
+
+    assert_eq!(
+        password_change_login_response.status(),
+        Status::Ok,
+        "Fresh login should succeed"
+    );
+
+    let password_change_login_body: Value = serde_json::from_str(
+        &password_change_login_response
+            .into_string()
+            .await
+            .expect("Missing login response"),
+    )
+    .expect("Invalid login JSON");
+
+    let password_change_access_token = password_change_login_body["access_token"]
+        .as_str()
+        .expect("Access token should exist");
+
+    let password_change_refresh_token = password_change_login_body["refresh_token"]
+        .as_str()
+        .expect("Refresh token should exist");
+
+    // 15. Change the password using the authenticated access token.
+    let new_password = "NewStrongPassword456!";
+
+    let change_password_response = client
+        .post("/api/v1/auth/change-password")
+        .header(ContentType::JSON)
+        .header(Header::new(
+            "Authorization",
+            format!("Bearer {}", password_change_access_token),
+        ))
+        .body(
+            json!({
+                "current_password": password,
+                "new_password": new_password
+            })
+            .to_string(),
+        )
+        .dispatch()
+        .await;
+
+    assert_eq!(
+        change_password_response.status(),
+        Status::NoContent,
+        "Password change should succeed"
+    );
+
+    // 16. The refresh token issued before the password change must be rejected.
+    let revoked_refresh_response = client
+        .post("/api/v1/auth/refresh")
+        .header(ContentType::JSON)
+        .body(
+            json!({
+                "refresh_token": password_change_refresh_token
+            })
+            .to_string(),
+        )
+        .dispatch()
+        .await;
+
+    assert_eq!(
+        revoked_refresh_response.status(),
+        Status::Unauthorized,
+        "Password change should revoke existing refresh tokens"
+    );
+
+    // 17. The old password must no longer work.
+    let old_password_login_response = client
+        .post("/api/v1/auth/login")
+        .header(ContentType::JSON)
+        .body(
+            json!({
+                "email": email,
+                "password": password
+            })
+            .to_string(),
+        )
+        .dispatch()
+        .await;
+
+    assert_eq!(
+        old_password_login_response.status(),
+        Status::Unauthorized,
+        "Old password should no longer work"
+    );
+
+    // 18. The new password must work.
+    let new_password_login_response = client
+        .post("/api/v1/auth/login")
+        .header(ContentType::JSON)
+        .body(
+            json!({
+                "email": email,
+                "password": new_password
+            })
+            .to_string(),
+        )
+        .dispatch()
+        .await;
+
+    assert_eq!(
+        new_password_login_response.status(),
+        Status::Ok,
+        "New password should work"
     );
 }

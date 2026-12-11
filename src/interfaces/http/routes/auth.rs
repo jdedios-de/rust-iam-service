@@ -21,6 +21,10 @@ use crate::application::use_cases::authenticate_identity::{
 
 use crate::application::use_cases::logout_identity::{LogoutIdentityCommand, LogoutIdentityError};
 
+use crate::application::use_cases::change_password::{ChangePasswordCommand, ChangePasswordError};
+
+use crate::interfaces::http::dto::ChangePasswordRequest;
+
 use crate::interfaces::http::dto::{LoginRequest, LoginResponse};
 
 use crate::application::use_cases::register_identity::{
@@ -382,6 +386,83 @@ pub async fn logout(
             Status::InternalServerError,
             Json(ApiError {
                 error: "Logout service unavailable".to_string(),
+            }),
+        )),
+    }
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/v1/auth/change-password",
+    tag = "Authentication",
+    security(
+        ("bearer_auth" = [])
+    ),
+    request_body(
+        content = ChangePasswordRequest,
+        example = json!({
+            "current_password": "OldStrongPassword123!",
+            "new_password": "NewStrongPassword456!"
+        })
+    ),
+    responses(
+        (status = 204, description = "Password changed successfully; refresh tokens revoked"),
+        (status = 400, description = "New password does not meet security requirements", body = ApiError),
+        (status = 401, description = "Missing or invalid access token, or incorrect current password", body = ApiError),
+        (status = 503, description = "Password change service unavailable", body = ApiError)
+    )
+)]
+#[post("/change-password", format = "json", data = "<request>")]
+pub async fn change_password(
+    state: &State<AppState>,
+    authorization: AuthorizationToken,
+    request: Json<ChangePasswordRequest>,
+) -> Result<Status, (Status, Json<ApiError>)> {
+    let token = authorization.0.as_deref().ok_or_else(|| {
+        (
+            Status::Unauthorized,
+            Json(ApiError {
+                error: "Missing or invalid authorization header".to_string(),
+            }),
+        )
+    })?;
+
+    let verified = state.token_verifier.verify(token).map_err(|_| {
+        (
+            Status::Unauthorized,
+            Json(ApiError {
+                error: "Invalid or expired access token".to_string(),
+            }),
+        )
+    })?;
+
+    let command = ChangePasswordCommand {
+        identity_id: verified.identity_id,
+        current_password: request.current_password.clone(),
+        new_password: request.new_password.clone(),
+    };
+
+    match state.change_password.execute(command).await {
+        Ok(()) => Ok(Status::NoContent),
+
+        Err(ChangePasswordError::InvalidCurrentPassword) => Err((
+            Status::Unauthorized,
+            Json(ApiError {
+                error: "Current password is incorrect".to_string(),
+            }),
+        )),
+
+        Err(ChangePasswordError::InvalidPassword) => Err((
+            Status::BadRequest,
+            Json(ApiError {
+                error: "New password must contain at least 12 characters".to_string(),
+            }),
+        )),
+
+        Err(ChangePasswordError::ServiceUnavailable) => Err((
+            Status::ServiceUnavailable,
+            Json(ApiError {
+                error: "Password change service unavailable".to_string(),
             }),
         )),
     }
