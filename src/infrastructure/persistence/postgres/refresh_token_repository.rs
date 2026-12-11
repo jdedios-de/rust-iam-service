@@ -6,7 +6,8 @@ use crate::application::ports::refresh_token_repository::{
 };
 
 use crate::domain::{
-    entities::refresh_token::RefreshToken, value_objects::identity_id::IdentityId,
+    entities::refresh_token::{RefreshToken, RefreshTokenPersistenceData},
+    value_objects::identity_id::IdentityId,
 };
 
 pub struct PostgresRefreshTokenRepository {
@@ -52,16 +53,16 @@ fn map_row(row: sqlx::postgres::PgRow) -> Result<RefreshToken, RefreshTokenRepos
         .try_get("replaced_by_token_id")
         .map_err(|_| RefreshTokenRepositoryError::Persistence)?;
 
-    RefreshToken::from_persistence(
+    RefreshToken::from_persistence(RefreshTokenPersistenceData {
         id,
-        IdentityId::new(identity_id),
+        identity_id: IdentityId::new(identity_id),
         token_hash,
         family_id,
         expires_at,
         created_at,
         revoked_at,
         replaced_by_token_id,
-    )
+    })
     .map_err(|_| RefreshTokenRepositoryError::Unexpected)
 }
 

@@ -22,6 +22,17 @@ pub struct RefreshToken {
     replaced_by_token_id: Option<Uuid>,
 }
 
+pub struct RefreshTokenPersistenceData {
+    pub id: Uuid,
+    pub identity_id: IdentityId,
+    pub token_hash: Vec<u8>,
+    pub family_id: Uuid,
+    pub expires_at: DateTime<Utc>,
+    pub created_at: DateTime<Utc>,
+    pub revoked_at: Option<DateTime<Utc>>,
+    pub replaced_by_token_id: Option<Uuid>,
+}
+
 impl RefreshToken {
     pub fn new(
         identity_id: IdentityId,
@@ -45,29 +56,20 @@ impl RefreshToken {
         })
     }
 
-    pub fn from_persistence(
-        id: Uuid,
-        identity_id: IdentityId,
-        token_hash: Vec<u8>,
-        family_id: Uuid,
-        expires_at: DateTime<Utc>,
-        created_at: DateTime<Utc>,
-        revoked_at: Option<DateTime<Utc>>,
-        replaced_by_token_id: Option<Uuid>,
-    ) -> Result<Self, RefreshTokenError> {
-        if token_hash.len() != 32 {
+    pub fn from_persistence(data: RefreshTokenPersistenceData) -> Result<Self, RefreshTokenError> {
+        if data.token_hash.len() != 32 {
             return Err(RefreshTokenError::InvalidHashLength);
         }
 
         Ok(Self {
-            id,
-            identity_id,
-            token_hash,
-            family_id,
-            expires_at,
-            created_at,
-            revoked_at,
-            replaced_by_token_id,
+            id: data.id,
+            identity_id: data.identity_id,
+            token_hash: data.token_hash,
+            family_id: data.family_id,
+            expires_at: data.expires_at,
+            created_at: data.created_at,
+            revoked_at: data.revoked_at,
+            replaced_by_token_id: data.replaced_by_token_id,
         })
     }
 

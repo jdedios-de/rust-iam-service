@@ -178,7 +178,7 @@ async fn http_authentication_flow_works() {
         .expect("Refresh token should exist")
         .to_string();
 
-    assert_eq!(login_body["identity_id"].is_string(), true);
+    assert!(login_body["identity_id"].is_string());
 
     assert_eq!(login_body["token_type"], "Bearer");
 

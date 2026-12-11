@@ -614,9 +614,9 @@ async fn concurrent_rotation_detects_reuse_and_revokes_family() {
         .await
         .unwrap();
 
-    assert!(stored_one.as_ref().map_or(true, |token| token.is_revoked()));
+    assert!(stored_one.as_ref().is_none_or(|token| token.is_revoked()));
 
-    assert!(stored_two.as_ref().map_or(true, |token| token.is_revoked()));
+    assert!(stored_two.as_ref().is_none_or(|token| token.is_revoked()));
 
     pool.close().await;
 }

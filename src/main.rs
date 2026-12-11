@@ -25,7 +25,7 @@ use rust_iam_service::{
 };
 
 #[rocket::main]
-async fn main() -> Result<(), rocket::Error> {
+async fn main() -> Result<(), Box<rocket::Error>> {
     dotenvy::dotenv().ok();
 
     let database_url =
