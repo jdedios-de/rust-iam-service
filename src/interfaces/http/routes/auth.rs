@@ -9,6 +9,8 @@ use crate::application::use_cases::refresh_identity::{
     RefreshIdentityCommand, RefreshIdentityError,
 };
 
+use crate::interfaces::http::rate_limiting::{LoginRateLimit, RegistrationRateLimit};
+
 use crate::interfaces::http::dto::{RefreshTokenRequest, RefreshTokenResponse};
 
 use crate::application::ports::token_verifier::TokenVerifier;
@@ -85,6 +87,7 @@ pub struct ApiError {
 #[post("/register", format = "json", data = "<request>")]
 pub async fn register(
     state: &State<AppState>,
+    _rate_limit: RegistrationRateLimit,
     request: Json<RegisterRequest>,
 ) -> Result<Json<RegisterResponse>, (Status, Json<ApiError>)> {
     let command = RegisterIdentityCommand {
@@ -174,6 +177,7 @@ pub async fn register(
 #[post("/login", format = "json", data = "<request>")]
 pub async fn login(
     state: &State<AppState>,
+    _rate_limit: LoginRateLimit,
     request: Json<LoginRequest>,
 ) -> Result<Json<LoginResponse>, (Status, Json<ApiError>)> {
     let command = AuthenticateIdentityCommand {

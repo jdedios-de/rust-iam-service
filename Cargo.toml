@@ -47,4 +47,7 @@ tracing = "0.1"
 utoipa = { version = "6", features = ["rocket_extras", "uuid"] }
 utoipa-swagger-ui = { version = "10", features = ["rocket"] }
 
+# Rate limiting
+governor = "0.10"
+
 [dev-dependencies]
