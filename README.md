@@ -53,6 +53,7 @@ The application follows Clean Architecture principles to separate business rules
 |Utoipa|OpenAPI specification generation|
 |Swagger UI|Interactive API documentation|
 |GitHub Actions|Continuous integration|
+|Radis|Shared authentication rate-limiting storage|
 
 ---
 
@@ -91,6 +92,8 @@ Implemented use cases:
 
 - `ChangePassword` 
 
+- `Authentication rate limiting.`
+
 
 Application ports define contracts for:
 
@@ -115,7 +118,19 @@ The application layer coordinates authentication workflows through these abstrac
 
 ### Infrastructure Layer
 
-Provides implementations of application ports, including database repositories, password hashing, and token-related services.
+- Provides implementations of application ports, including:
+
+- PostgreSQL repositories and registration transactions.
+
+- Argon2 password hashing.
+
+- JWT token issuance and verification.
+
+- Secure refresh-token generation.
+
+- Redis-backed authentication rate limiting.
+
+The Redis rate limiter uses atomic Lua scripts to maintain request counters with fixed time windows, allowing rate-limit state to be shared through Redis.
 
 ### HTTP Interface Layer
 
@@ -264,7 +279,6 @@ rust-iam-service/
 
 - Revoke compromised token families when reuse is detected.
 
-
 When a previously rotated refresh token is reused, the service rejects the request and invalidates the associated token family.
 
 ### Logout
@@ -298,6 +312,20 @@ When a previously rotated refresh token is reused, the service rejects the reque
 - Required JWT claims validation, including `exp`, `iss`, and `sub`.
 - Avoidance of `Debug` implementations on command structures containing sensitive credentials or tokens.
 
+### Authentication Rate Limiting
+
+- Independent rate-limit counters for each endpoint.
+
+- Client IP-based rate-limit keys.
+
+- Five requests per minute per client IP for each endpoint by default.
+
+- Atomic Redis counter updates using Lua scripts.
+
+- HTTP 429 Too Many Requests responses when limits are exceeded.
+
+- Fail-closed behavior when the rate-limiting dependency is unavailable. 
+The rate limiter is implemented behind an application port, keeping the HTTP interface independent of the Redis infrastructure implementation.
 ---
 
 ## REST API
@@ -530,6 +558,8 @@ JWT_SECRET=REPLACE_WITH_A_SECURE_RANDOM_SECRET
 JWT_ISSUER=rust-iam-service
 
 JWT_EXPIRATION_MINUTES=15
+
+REDIS_URL=redis://127.0.0.1:6379/
 ```
 
 Create a `.env.test` file in the project root.
@@ -543,6 +573,8 @@ JWT_SECRET=REPLACE_WITH_A_SECURE_RANDOM_SECRET
 JWT_ISSUER=rust-iam-service
 
 JWT_EXPIRATION_MINUTES=15
+
+REDIS_URL=redis://127.0.0.1:6379/
 ```
 
 Use a secure, randomly generated JWT secret and never commit real credentials or secrets to version control.
@@ -720,6 +752,11 @@ Never expose passwords, password hashes, JWT secrets, or live authentication tok
 |Token-family revocation|Implemented|
 |Logout and token revocation|Implemented|
 |Password change|Implemented|
+|Login rate limiting|Implemented|
+|Registration rate limiting|Implemented|
+|Redis rate-limiter adapter|Implemented|
+|Atomic Redis rate-limit counters |Implemented|
+|Redis cross-instance integration tests |Implemented|
 
 
 GitHub Actions CI is configured, and the project checks have been reported as passing.
@@ -730,9 +767,9 @@ GitHub Actions CI is configured, and the project checks have been reported as pa
 
 ### Security
 
-- [ ] Login and registration rate limiting.
-    
-- [ ] Distributed rate limiting for multi-instance deployments.
+- [X] Dedicated Redis integration tests across multiple limiter instances.
+
+- [X] Trusted reverse-proxy client IP configuration.
     
 - [ ] Password reset workflow.
     
