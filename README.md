@@ -88,6 +88,8 @@ Implemented use cases:
 
 - `LogoutIdentity`
 
+- `ChangePassword` 
+
 
 Application ports define contracts for:
 
@@ -287,6 +289,13 @@ When a previously rotated refresh token is reused, the service rejects the reque
 
 - Reject invalid and expired authentication tokens.
 
+### Authentication Security Improvements
+
+- Generic authentication errors to reduce account enumeration.
+- Dummy Argon2 password-hash verification for unknown identities to reduce login timing discrepancies.
+- Password verification before checking whether an identity is eligible to authenticate.
+- Required JWT claims validation, including `exp`, `iss`, and `sub`.
+- Avoidance of `Debug` implementations on command structures containing sensitive credentials or tokens.
 
 ---
 
@@ -543,12 +552,6 @@ Use a secure, randomly generated JWT secret and never commit real credentials or
 
 Start the PostgreSQL database and configure the required environment variables.
 
-Run database migrations:
-
-```
-sqlx migrate run
-```
-
 Start the application:
 
 ```
@@ -571,17 +574,30 @@ http://127.0.0.1:8000/swagger-ui/
 
 ## Testing
 
-Run the complete Rust test suite:
+Run the complete test suite:
 
 ```
-cargo test
+cargo test --all-targets
 ```
 
 Check formatting:
 
 ```
-cargo fmt --check
+cargo fmt --all -- --check
 ```
+
+Run Clippy with warnings treated as errors:
+
+```
+cargo clippy --locked --all-targets -- -D warnings
+```
+
+Check compilation:
+
+```
+cargo check --all-targets
+```
+
 
 ### Test Coverage Areas
 
@@ -689,49 +705,20 @@ Never expose passwords, password hashes, JWT secrets, or live authentication tok
 
 ---
 
-## Current Project Status
+**Current Project Status**
 
-The following capabilities have been implemented:
-
-- Clean Architecture foundation.
-
-- Identity domain entities and value objects.
-
-- Identity registration.
-
-- Argon2 password hashing.
-
-- PostgreSQL persistence.
-
-- SQLx database migrations.
-
-- Identity authentication.
-
-- JWT access-token issuance.
-
-- JWT access-token verification.
-
-- Refresh-token generation and persistence.
-
-- Refresh-token rotation.
-
-- Refresh-token reuse detection.
-
-- Token-family revocation after reuse detection.
-
-- Refresh-token revocation through logout.
-
-- HTTP authentication endpoints.
-
-- API v1 route prefix.
-
-- Swagger UI and OpenAPI documentation.
-
-- Duplicate registration handling.
-
-- Invalid credential handling.
-
-- Application restart and database persistence verification.
+|Feature|Status|
+|---|---|
+|Identity registration|Implemented|
+|Argon2 password hashing|Implemented|
+|Login timing mitigation|Implemented|
+|JWT issuance and verification|Implemented|
+|Required JWT claims|Implemented|
+|Refresh-token rotation|Implemented|
+|Refresh-token reuse detection|Implemented|
+|Token-family revocation|Implemented|
+|Logout and token revocation|Implemented|
+|Password change|Implemented|
 
 
 GitHub Actions CI is configured, and the project checks have been reported as passing.
@@ -740,22 +727,41 @@ GitHub Actions CI is configured, and the project checks have been reported as pa
 
 ## Roadmap
 
-Potential next milestones include:
+### Security
 
-- Automated PostgreSQL integration testing in CI.
+- [ ] Login and registration rate limiting.
+    
+- [ ] Distributed rate limiting for multi-instance deployments.
+    
+- [ ] Password reset workflow.
+    
+- [ ] Email verification.
+    
+- [ ] Security audit logging.
+    
+- [ ] Expanded authentication security tests.
+    
 
-- Login rate limiting and account lockout policies.
+### Identity and Authorization
 
-- Password-reset and credential-management workflows.
+- [ ] Role-based access control (RBAC).
+    
+- [ ] Identity lifecycle management.
+    
+- [ ] Account recovery workflows.
+    
 
-- Identity disablement and account lifecycle endpoints.
+### Infrastructure and Operations
 
-- Structured security audit events.
-
-- Containerized deployment.
-
-- Production configuration and observability improvements.
-
+- [ ] Automated PostgreSQL integration testing in CI.
+    
+- [ ] Containerized deployment.
+    
+- [ ] Structured application logging.
+    
+- [ ] Monitoring and observability.
+    
+- [ ] Production configuration hardening.
 
 ---
 
