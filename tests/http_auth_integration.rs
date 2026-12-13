@@ -5,6 +5,8 @@ use rocket::local::asynchronous::Client;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
+use rust_iam_service::application::ports::password_hasher::PasswordHasher;
+
 use rust_iam_service::{
     application::use_cases::{
         authenticate_identity::AuthenticateIdentity, change_password::ChangePassword,
@@ -68,10 +70,16 @@ async fn http_authentication_flow_works() {
 
     let token_verifier = Arc::new(JwtTokenVerifier::new(&jwt_secret, jwt_issuer.clone()));
 
+    let dummy_password_hash = Argon2PasswordHasher
+        .hash("dummy-password-for-tests")
+        .await
+        .expect("Failed to generate test dummy hash");
+
     let authenticate_identity = Arc::new(AuthenticateIdentity::new(
         identity_repository,
         credential_repository,
         Argon2PasswordHasher,
+        dummy_password_hash,
         token_issuer,
         PostgresRefreshTokenRepository::new(pool.clone()),
         SecureRefreshTokenGenerator,

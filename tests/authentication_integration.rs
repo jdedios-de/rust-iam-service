@@ -25,6 +25,8 @@ use rust_iam_service::infrastructure::{
     security::refresh_token_generator::SecureRefreshTokenGenerator,
 };
 
+use rust_iam_service::application::ports::password_hasher::PasswordHasher;
+
 #[tokio::test]
 async fn authentication_works_with_postgres() {
     dotenvy::from_filename(".env.test").expect("Could not load .env.test");
@@ -75,10 +77,16 @@ async fn authentication_works_with_postgres() {
 
     let token_issuer = JwtTokenIssuer::new(&jwt_secret, jwt_issuer, jwt_expiration_minutes);
 
+    let dummy_password_hash = Argon2PasswordHasher
+        .hash("dummy-password-for-tests")
+        .await
+        .expect("Failed to generate test dummy hash");
+
     let authentication_use_case = AuthenticateIdentity::new(
         identity_repository,
         credential_repository,
         Argon2PasswordHasher,
+        dummy_password_hash,
         token_issuer,
         PostgresRefreshTokenRepository::new(pool.clone()),
         SecureRefreshTokenGenerator,

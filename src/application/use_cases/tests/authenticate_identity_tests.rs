@@ -176,7 +176,7 @@ impl RefreshTokenGenerator for FakeRefreshTokenGenerator {
     }
 }
 
-fn create_authentication_use_case() -> AuthenticateIdentity<
+async fn create_authentication_use_case() -> AuthenticateIdentity<
     FakeIdentityRepository,
     FakePasswordCredentialRepository,
     FakeAuthenticationHasher,
@@ -188,6 +188,7 @@ fn create_authentication_use_case() -> AuthenticateIdentity<
     let email = EmailAddress::new("test@example.com".to_string()).unwrap();
 
     let identity = Identity::new(user_id, email);
+
     let credential =
         PasswordCredential::new(identity.id(), "fake-password-hash".to_string()).unwrap();
 
@@ -199,6 +200,7 @@ fn create_authentication_use_case() -> AuthenticateIdentity<
             credential: Some(credential),
         },
         FakeAuthenticationHasher,
+        "fake-password-hash".to_string(),
         FakeTokenIssuer,
         FakeRefreshTokenRepository,
         FakeRefreshTokenGenerator,
@@ -206,7 +208,7 @@ fn create_authentication_use_case() -> AuthenticateIdentity<
     )
 }
 
-fn create_authentication_use_case_with_status(
+async fn create_authentication_use_case_with_status(
     status: IdentityStatus,
 ) -> AuthenticateIdentity<
     FakeIdentityRepository,
@@ -238,6 +240,7 @@ fn create_authentication_use_case_with_status(
             credential: Some(credential),
         },
         FakeAuthenticationHasher,
+        "fake-password-hash".to_string(),
         FakeTokenIssuer,
         FakeRefreshTokenRepository,
         FakeRefreshTokenGenerator,
@@ -247,7 +250,7 @@ fn create_authentication_use_case_with_status(
 
 #[tokio::test]
 async fn authentication_succeeds_with_valid_credentials() {
-    let use_case = create_authentication_use_case();
+    let use_case = create_authentication_use_case().await;
 
     let result = use_case
         .execute(AuthenticateIdentityCommand {
@@ -266,7 +269,7 @@ async fn authentication_succeeds_with_valid_credentials() {
 
 #[tokio::test]
 async fn authentication_rejects_incorrect_password() {
-    let use_case = create_authentication_use_case();
+    let use_case = create_authentication_use_case().await;
 
     let result = use_case
         .execute(AuthenticateIdentityCommand {
@@ -287,6 +290,7 @@ async fn authentication_rejects_unknown_identity() {
         FakeIdentityRepository { identity: None },
         FakePasswordCredentialRepository { credential: None },
         FakeAuthenticationHasher,
+        "dummy-test-hash".to_string(),
         FakeTokenIssuer,
         FakeRefreshTokenRepository,
         FakeRefreshTokenGenerator,
@@ -308,7 +312,7 @@ async fn authentication_rejects_unknown_identity() {
 
 #[tokio::test]
 async fn authentication_rejects_locked_identity() {
-    let use_case = create_authentication_use_case_with_status(IdentityStatus::Locked);
+    let use_case = create_authentication_use_case_with_status(IdentityStatus::Locked).await;
 
     let result = use_case
         .execute(AuthenticateIdentityCommand {
@@ -325,7 +329,7 @@ async fn authentication_rejects_locked_identity() {
 
 #[tokio::test]
 async fn authentication_rejects_disabled_identity() {
-    let use_case = create_authentication_use_case_with_status(IdentityStatus::Disabled);
+    let use_case = create_authentication_use_case_with_status(IdentityStatus::Disabled).await;
 
     let result = use_case
         .execute(AuthenticateIdentityCommand {

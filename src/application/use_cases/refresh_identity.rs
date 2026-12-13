@@ -10,7 +10,6 @@ use crate::application::ports::{
 };
 use crate::domain::entities::refresh_token::RefreshToken;
 
-#[derive(Debug)]
 pub struct RefreshIdentityCommand {
     // Intentionally no Debug implementation: this contains a secret.
     pub refresh_token: String,

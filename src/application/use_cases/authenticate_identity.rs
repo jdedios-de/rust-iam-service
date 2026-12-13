@@ -16,13 +16,11 @@ use crate::domain::{
     entities::refresh_token::RefreshToken, value_objects::email_address::EmailAddress,
 };
 
-#[derive(Debug)]
 pub struct AuthenticateIdentityCommand {
     pub email: String,
     pub password: String,
 }
 
-#[derive(Debug)]
 pub struct AuthenticateIdentityResult {
     pub identity_id: Uuid,
     pub user_id: Uuid,
@@ -50,6 +48,7 @@ pub struct AuthenticateIdentity<
     identity_repository: IdentityRepo,
     credential_repository: CredentialRepo,
     password_hasher: Hasher,
+    dummy_password_hash: String,
     token_issuer: Issuer,
     refresh_token_repository: RefreshRepo,
     refresh_token_generator: Generator,
@@ -70,6 +69,7 @@ where
         identity_repository: IdentityRepo,
         credential_repository: CredentialRepo,
         password_hasher: Hasher,
+        dummy_password_hash: String,
         token_issuer: Issuer,
         refresh_token_repository: RefreshRepo,
         refresh_token_generator: Generator,
@@ -79,6 +79,7 @@ where
             identity_repository,
             credential_repository,
             password_hasher,
+            dummy_password_hash,
             token_issuer,
             refresh_token_repository,
             refresh_token_generator,
@@ -101,29 +102,39 @@ where
             .identity_repository
             .find_by_email(&email)
             .await
-            .map_err(map_identity_error)?
-            .ok_or(AuthenticateIdentityError::InvalidCredentials)?;
+            .map_err(map_identity_error)?;
 
-        if !identity.can_authenticate() {
-            return Err(AuthenticateIdentityError::InvalidCredentials);
-        }
+        let credential = match identity.as_ref() {
+            Some(identity) => self
+                .credential_repository
+                .find_by_identity_id(&identity.id())
+                .await
+                .map_err(map_credential_error)?,
+            None => None,
+        };
 
-        let credential = self
-            .credential_repository
-            .find_by_identity_id(&identity.id())
-            .await
-            .map_err(map_credential_error)?
-            .ok_or(AuthenticateIdentityError::InvalidCredentials)?;
+        // Use the real password hash when available.
+        // Otherwise, use the dummy password hash.
+        let password_hash = credential
+            .as_ref()
+            .map(|credential| credential.password_hash())
+            .unwrap_or(&self.dummy_password_hash);
 
+        // Always perform password verification for a valid email.
         let password_matches = self
             .password_hasher
-            .verify(&command.password, credential.password_hash())
+            .verify(&command.password, password_hash)
             .await
             .map_err(map_password_error)?;
 
         if !password_matches {
             return Err(AuthenticateIdentityError::InvalidCredentials);
         }
+
+        // Reject nonexistent or disabled identities only after verification.
+        let identity = identity
+            .filter(|identity| identity.can_authenticate())
+            .ok_or(AuthenticateIdentityError::InvalidCredentials)?;
 
         let identity_id = identity.id().as_uuid();
         let user_id = identity.user_id().as_uuid();

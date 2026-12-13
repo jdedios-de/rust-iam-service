@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use rust_iam_service::application::ports::password_hasher::PasswordHasher;
 use rust_iam_service::application::use_cases::change_password::ChangePassword;
 use rust_iam_service::application::use_cases::logout_identity::LogoutIdentity;
 use rust_iam_service::application::use_cases::refresh_identity::RefreshIdentity;
@@ -19,8 +20,8 @@ use rust_iam_service::{
             registration_transaction::PostgresRegistrationTransaction,
         },
         security::{
-            argon2_password_hasher::Argon2PasswordHasher, jwt_token_issuer::JwtTokenIssuer,
-            jwt_token_verifier::JwtTokenVerifier,
+            argon2_password_hasher::Argon2PasswordHasher, dummy_password::generate_random_secret,
+            jwt_token_issuer::JwtTokenIssuer, jwt_token_verifier::JwtTokenVerifier,
         },
     },
     interfaces::http::{app_state::AppState, build_rocket},
@@ -61,6 +62,15 @@ async fn main() -> Result<(), Box<rocket::Error>> {
 
     let authentication_hasher = Argon2PasswordHasher;
 
+    let dummy_password = generate_random_secret();
+
+    let dummy_password_hash = authentication_hasher
+        .hash(&dummy_password)
+        .await
+        .expect("Failed to initialize dummy password hash");
+
+    drop(dummy_password);
+
     let jwt_secret = std::env::var("JWT_SECRET").expect("JWT_SECRET must be configured in .env");
 
     let jwt_issuer = std::env::var("JWT_ISSUER").expect("JWT_ISSUER must be configured in .env");
@@ -91,6 +101,7 @@ async fn main() -> Result<(), Box<rocket::Error>> {
         identity_repository,
         credential_repository,
         authentication_hasher,
+        dummy_password_hash,
         token_issuer,
         PostgresRefreshTokenRepository::new(pool.clone()),
         SecureRefreshTokenGenerator,

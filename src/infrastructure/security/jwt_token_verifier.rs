@@ -30,6 +30,7 @@ impl TokenVerifier for JwtTokenVerifier {
     fn verify(&self, token: &str) -> Result<VerifiedToken, TokenVerifierError> {
         let mut validation = Validation::new(Algorithm::HS256);
         validation.set_issuer(&[self.issuer.as_str()]);
+        validation.set_required_spec_claims(&["exp", "iss", "sub"]);
         validation.validate_exp = true;
         validation.leeway = 0;
 

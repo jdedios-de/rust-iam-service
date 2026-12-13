@@ -11,7 +11,6 @@ use crate::domain::{
     value_objects::{email_address::EmailAddress, user_id::UserId},
 };
 
-#[derive(Debug)]
 pub struct RegisterIdentityCommand {
     pub user_id: Uuid,
     pub email: String,

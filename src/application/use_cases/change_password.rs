@@ -10,7 +10,6 @@ use crate::application::ports::{
 };
 use crate::domain::value_objects::identity_id::IdentityId;
 
-// Contains secrets; deliberately does not implement Debug.
 pub struct ChangePasswordCommand {
     pub identity_id: Uuid,
     pub current_password: String,
