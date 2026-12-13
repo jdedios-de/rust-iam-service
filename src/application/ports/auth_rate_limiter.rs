@@ -1,0 +1,25 @@
+use std::net::IpAddr;
+
+use async_trait::async_trait;
+use thiserror::Error;
+
+#[derive(Debug, Clone, Copy)]
+pub enum AuthRateLimitScope {
+    Login,
+    Registration,
+}
+
+#[derive(Debug, Error)]
+pub enum AuthRateLimiterError {
+    #[error("Rate limiter is unavailable")]
+    Unavailable,
+}
+
+#[async_trait]
+pub trait AuthRateLimiter: Send + Sync {
+    async fn check(
+        &self,
+        scope: AuthRateLimitScope,
+        client_ip: IpAddr,
+    ) -> Result<bool, AuthRateLimiterError>;
+}

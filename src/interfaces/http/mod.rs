@@ -5,19 +5,21 @@ pub mod rate_limiting;
 pub mod routes;
 
 use rocket::{Build, Rocket};
+use std::sync::Arc;
 use utoipa::OpenApi;
 use utoipa_swagger_ui::SwaggerUi;
 
-use crate::interfaces::http::rate_limiting::{AuthRateLimiters, too_many_requests};
+use crate::application::ports::auth_rate_limiter::AuthRateLimiter;
+use crate::interfaces::http::rate_limiting::{AuthRateLimiterState, too_many_requests};
 
 use app_state::AppState;
 use openapi::ApiDoc;
 use routes::auth::{change_password, login, logout, refresh, register, verify_token};
 
-pub fn build_rocket(state: AppState) -> Rocket<Build> {
+pub fn build_rocket(state: AppState, rate_limiter: Arc<dyn AuthRateLimiter>) -> Rocket<Build> {
     rocket::build()
         .manage(state)
-        .manage(AuthRateLimiters::new())
+        .manage(AuthRateLimiterState(rate_limiter))
         .register("/", rocket::catchers![too_many_requests])
         .mount(
             "/api/v1/auth",

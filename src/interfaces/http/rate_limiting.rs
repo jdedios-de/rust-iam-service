@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use rocket::{
     Request,
     http::Status,
@@ -5,36 +7,12 @@ use rocket::{
     serde::json::Json,
 };
 
-use std::net::{IpAddr, Ipv4Addr};
-use std::num::NonZeroU32;
-
-use governor::{DefaultKeyedRateLimiter, Quota, RateLimiter};
-
 use serde::Serialize;
 
-pub type IpRateLimiter = DefaultKeyedRateLimiter<IpAddr>;
+use crate::application::ports::auth_rate_limiter::{AuthRateLimitScope, AuthRateLimiter};
 
-pub struct AuthRateLimiters {
-    pub login: IpRateLimiter,
-    pub registration: IpRateLimiter,
-}
-
-impl AuthRateLimiters {
-    pub fn new() -> Self {
-        let quota = Quota::per_minute(NonZeroU32::new(5).expect("Rate limit must be non-zero"));
-
-        Self {
-            login: RateLimiter::keyed(quota),
-            registration: RateLimiter::keyed(quota),
-        }
-    }
-}
-
-impl Default for AuthRateLimiters {
-    fn default() -> Self {
-        Self::new()
-    }
-}
+/// Shared rate-limiter dependency managed by Rocket.
+pub struct AuthRateLimiterState(pub Arc<dyn AuthRateLimiter>);
 
 pub struct LoginRateLimit;
 pub struct RegistrationRateLimit;
@@ -44,18 +22,22 @@ impl<'r> FromRequest<'r> for LoginRateLimit {
     type Error = ();
 
     async fn from_request(request: &'r Request<'_>) -> Outcome<Self, Self::Error> {
-        let ip = request
-            .remote()
-            .map(|remote| remote.ip())
-            .unwrap_or(IpAddr::V4(Ipv4Addr::UNSPECIFIED));
-
-        let Some(limiters) = request.rocket().state::<AuthRateLimiters>() else {
+        let Some(remote) = request.remote() else {
             return Outcome::Error((Status::ServiceUnavailable, ()));
         };
 
-        match limiters.login.check_key(&ip) {
-            Ok(_) => Outcome::Success(LoginRateLimit),
-            Err(_) => Outcome::Error((Status::TooManyRequests, ())),
+        let Some(limiter) = request.rocket().state::<AuthRateLimiterState>() else {
+            return Outcome::Error((Status::ServiceUnavailable, ()));
+        };
+
+        match limiter
+            .0
+            .check(AuthRateLimitScope::Login, remote.ip())
+            .await
+        {
+            Ok(true) => Outcome::Success(LoginRateLimit),
+            Ok(false) => Outcome::Error((Status::TooManyRequests, ())),
+            Err(_) => Outcome::Error((Status::ServiceUnavailable, ())),
         }
     }
 }
@@ -65,18 +47,22 @@ impl<'r> FromRequest<'r> for RegistrationRateLimit {
     type Error = ();
 
     async fn from_request(request: &'r Request<'_>) -> Outcome<Self, Self::Error> {
-        let ip = request
-            .remote()
-            .map(|remote| remote.ip())
-            .unwrap_or(IpAddr::V4(Ipv4Addr::UNSPECIFIED));
-
-        let Some(limiters) = request.rocket().state::<AuthRateLimiters>() else {
+        let Some(remote) = request.remote() else {
             return Outcome::Error((Status::ServiceUnavailable, ()));
         };
 
-        match limiters.registration.check_key(&ip) {
-            Ok(_) => Outcome::Success(RegistrationRateLimit),
-            Err(_) => Outcome::Error((Status::TooManyRequests, ())),
+        let Some(limiter) = request.rocket().state::<AuthRateLimiterState>() else {
+            return Outcome::Error((Status::ServiceUnavailable, ()));
+        };
+
+        match limiter
+            .0
+            .check(AuthRateLimitScope::Registration, remote.ip())
+            .await
+        {
+            Ok(true) => Outcome::Success(RegistrationRateLimit),
+            Ok(false) => Outcome::Error((Status::TooManyRequests, ())),
+            Err(_) => Outcome::Error((Status::ServiceUnavailable, ())),
         }
     }
 }

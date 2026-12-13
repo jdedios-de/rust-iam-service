@@ -1,10 +1,13 @@
 use chrono::Duration;
 use std::sync::Arc;
 
+use rust_iam_service::application::ports::auth_rate_limiter::AuthRateLimiter;
 use rust_iam_service::application::ports::password_hasher::PasswordHasher;
 use rust_iam_service::application::use_cases::change_password::ChangePassword;
 use rust_iam_service::application::use_cases::logout_identity::LogoutIdentity;
 use rust_iam_service::application::use_cases::refresh_identity::RefreshIdentity;
+use rust_iam_service::infrastructure::rate_limiting::redis_rate_limiter::RedisRateLimiter;
+
 use rust_iam_service::infrastructure::{
     persistence::postgres::refresh_token_repository::PostgresRefreshTokenRepository,
     security::refresh_token_generator::SecureRefreshTokenGenerator,
@@ -133,11 +136,20 @@ async fn main() -> Result<(), Box<rocket::Error>> {
         change_password,
         token_verifier,
     };
+
+    let redis_url = std::env::var("REDIS_URL").expect("REDIS_URL must be configured");
+
+    let redis_rate_limiter = RedisRateLimiter::new(&redis_url)
+        .await
+        .expect("Failed to connect to Redis");
+
+    let rate_limiter: Arc<dyn AuthRateLimiter> = Arc::new(redis_rate_limiter);
+
     println!("Identity registration initialized successfully!");
     println!("Identity authentication initialized successfully!");
     println!("Starting IAM HTTP server...");
 
-    build_rocket(state).launch().await?;
+    build_rocket(state, rate_limiter).launch().await?;
 
     Ok(())
 }

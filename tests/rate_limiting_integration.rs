@@ -1,8 +1,69 @@
-use rocket::{Build, Rocket, http::Status, local::asynchronous::Client};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 
-use rust_iam_service::interfaces::http::rate_limiting::{
-    AuthRateLimiters, LoginRateLimit, RegistrationRateLimit, too_many_requests,
+const TEST_REMOTE: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 8000);
+
+
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex},
 };
+
+use async_trait::async_trait;
+use rocket::{
+    Build, Rocket,
+    http::Status,
+    local::asynchronous::Client,
+};
+
+use rust_iam_service::{
+    application::ports::auth_rate_limiter::{
+        AuthRateLimiter,
+        AuthRateLimiterError,
+        AuthRateLimitScope,
+    },
+    interfaces::http::rate_limiting::{
+        AuthRateLimiterState,
+        LoginRateLimit,
+        RegistrationRateLimit,
+        too_many_requests,
+    },
+};
+
+struct TestRateLimiter {
+    requests: Mutex<HashMap<(String, IpAddr), u32>>,
+}
+
+impl TestRateLimiter {
+    fn new() -> Self {
+        Self {
+            requests: Mutex::new(HashMap::new()),
+        }
+    }
+}
+
+#[async_trait]
+impl AuthRateLimiter for TestRateLimiter {
+    async fn check(
+        &self,
+        scope: AuthRateLimitScope,
+        client_ip: IpAddr,
+    ) -> Result<bool, AuthRateLimiterError> {
+        let scope = match scope {
+            AuthRateLimitScope::Login => "login",
+            AuthRateLimitScope::Registration => "registration",
+        };
+
+        let mut requests = self.requests.lock().unwrap();
+
+        let count = requests
+            .entry((scope.to_string(), client_ip))
+            .or_insert(0);
+
+        *count += 1;
+
+        Ok(*count <= 5)
+    }
+}
 
 #[rocket::post("/login")]
 async fn test_login(_limit: LoginRateLimit) -> Status {
@@ -15,8 +76,11 @@ async fn test_register(_limit: RegistrationRateLimit) -> Status {
 }
 
 fn build_test_rocket() -> Rocket<Build> {
+    let rate_limiter: Arc<dyn AuthRateLimiter> =
+        Arc::new(TestRateLimiter::new());
+
     rocket::build()
-        .manage(AuthRateLimiters::new())
+        .manage(AuthRateLimiterState(rate_limiter))
         .register("/", rocket::catchers![too_many_requests])
         .mount("/", rocket::routes![test_login, test_register])
 }
@@ -27,9 +91,8 @@ async fn login_rate_limit_blocks_sixth_request() {
         .await
         .expect("Could not create Rocket test client");
 
-    // The first five requests should pass the rate limiter.
     for attempt in 1..=5 {
-        let response = client.post("/login").dispatch().await;
+        let response = client.post("/login").remote(TEST_REMOTE).dispatch().await;
 
         assert_eq!(
             response.status(),
@@ -38,8 +101,7 @@ async fn login_rate_limit_blocks_sixth_request() {
         );
     }
 
-    // The sixth request should be rate-limited.
-    let response = client.post("/login").dispatch().await;
+    let response = client.post("/login").remote(TEST_REMOTE).dispatch().await;
 
     assert_eq!(
         response.status(),
@@ -64,9 +126,8 @@ async fn registration_rate_limit_blocks_sixth_request() {
         .await
         .expect("Could not create Rocket test client");
 
-    // The first five registration requests should pass.
     for attempt in 1..=5 {
-        let response = client.post("/register").dispatch().await;
+        let response = client.post("/register").remote(TEST_REMOTE).dispatch().await;
 
         assert_eq!(
             response.status(),
@@ -75,8 +136,7 @@ async fn registration_rate_limit_blocks_sixth_request() {
         );
     }
 
-    // The sixth registration request should be blocked.
-    let response = client.post("/register").dispatch().await;
+    let response = client.post("/register").remote(TEST_REMOTE).dispatch().await;
 
     assert_eq!(
         response.status(),
@@ -91,18 +151,20 @@ async fn login_and_registration_have_independent_limits() {
         .await
         .expect("Could not create Rocket test client");
 
-    // Exhaust the login bucket.
     for _ in 0..5 {
-        let response = client.post("/login").dispatch().await;
+        let response = client.post("/login").remote(TEST_REMOTE).dispatch().await;
         assert_eq!(response.status(), Status::NoContent);
     }
 
-    let login_response = client.post("/login").dispatch().await;
+    let login_response = client.post("/login").remote(TEST_REMOTE).dispatch().await;
 
-    assert_eq!(login_response.status(), Status::TooManyRequests);
+    assert_eq!(
+        login_response.status(),
+        Status::TooManyRequests
+    );
 
-    // Registration should still have its own available quota.
-    let registration_response = client.post("/register").dispatch().await;
+    let registration_response =
+        client.post("/register").remote(TEST_REMOTE).dispatch().await;
 
     assert_eq!(
         registration_response.status(),

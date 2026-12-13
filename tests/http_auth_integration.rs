@@ -1,10 +1,13 @@
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::Arc;
-
+use async_trait::async_trait;
 use chrono::Duration;
 use rocket::http::{ContentType, Header, Status};
 use rocket::local::asynchronous::Client;
 use serde_json::{Value, json};
 use uuid::Uuid;
+
+const TEST_REMOTE: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 8000);
 
 use rust_iam_service::application::ports::password_hasher::PasswordHasher;
 
@@ -31,6 +34,21 @@ use rust_iam_service::{
     },
     interfaces::http::{app_state::AppState, build_rocket},
 };
+
+use rust_iam_service::application::ports::auth_rate_limiter::{AuthRateLimitScope, AuthRateLimiter, AuthRateLimiterError};
+
+struct AllowAllRateLimiter;
+
+#[async_trait]
+impl AuthRateLimiter for AllowAllRateLimiter {
+    async fn check(
+        &self,
+        _scope: AuthRateLimitScope,
+        _client_ip: IpAddr,
+    ) -> Result<bool, AuthRateLimiterError> {
+        Ok(true)
+    }
+}
 
 #[tokio::test]
 async fn http_authentication_flow_works() {
@@ -119,7 +137,9 @@ async fn http_authentication_flow_works() {
         token_verifier,
     };
 
-    let rocket = build_rocket(state);
+    let rate_limiter: Arc<dyn AuthRateLimiter> = Arc::new(AllowAllRateLimiter);
+
+    let rocket = build_rocket(state, rate_limiter);
 
     let client = Client::tracked(rocket)
         .await
@@ -132,6 +152,7 @@ async fn http_authentication_flow_works() {
 
     let registration_response = client
         .post("/api/v1/auth/register")
+        .remote(TEST_REMOTE)
         .header(ContentType::JSON)
         .body(
             json!({
@@ -153,6 +174,7 @@ async fn http_authentication_flow_works() {
     // 2. Duplicate registration should fail.
     let duplicate_response = client
         .post("/api/v1/auth/register")
+        .remote(TEST_REMOTE)
         .header(ContentType::JSON)
         .body(
             json!({
@@ -174,6 +196,7 @@ async fn http_authentication_flow_works() {
     // 3. Login with correct credentials.
     let login_response = client
         .post("/api/v1/auth/login")
+        .remote(TEST_REMOTE)
         .header(ContentType::JSON)
         .body(
             json!({
@@ -214,6 +237,7 @@ async fn http_authentication_flow_works() {
     // 4. Login with incorrect password should fail.
     let invalid_login_response = client
         .post("/api/v1/auth/login")
+        .remote(TEST_REMOTE)
         .header(ContentType::JSON)
         .body(
             json!({
@@ -405,6 +429,7 @@ async fn http_authentication_flow_works() {
     // 14. Log in again to obtain fresh tokens for password-change testing.
     let password_change_login_response = client
         .post("/api/v1/auth/login")
+        .remote(TEST_REMOTE)
         .header(ContentType::JSON)
         .body(
             json!({
@@ -486,6 +511,7 @@ async fn http_authentication_flow_works() {
     // 17. The old password must no longer work.
     let old_password_login_response = client
         .post("/api/v1/auth/login")
+        .remote(TEST_REMOTE)
         .header(ContentType::JSON)
         .body(
             json!({
@@ -506,6 +532,7 @@ async fn http_authentication_flow_works() {
     // 18. The new password must work.
     let new_password_login_response = client
         .post("/api/v1/auth/login")
+        .remote(TEST_REMOTE)
         .header(ContentType::JSON)
         .body(
             json!({
