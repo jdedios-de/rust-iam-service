@@ -512,7 +512,21 @@ The revoked refresh token cannot subsequently be used to obtain another access t
 Create a `.env` file in the project root.
 
 ```
-DATABASE_URL=postgres://iam_service_app:YOUR_PASSWORD@127.0.0.1:5432/iam_service
+
+DATABASE_URL=postgres://iam_app:YOUR_PASSWORD@127.0.0.1:5432/iam_db
+
+JWT_SECRET=REPLACE_WITH_A_SECURE_RANDOM_SECRET
+
+JWT_ISSUER=rust-iam-service
+
+JWT_EXPIRATION_MINUTES=15
+```
+
+Create a `.env.test` file in the project root.
+
+```
+
+DATABASE_URL=postgres://iam_app:YOUR_PASSWORD@127.0.0.1:5432/iam_test_db
 
 JWT_SECRET=REPLACE_WITH_A_SECURE_RANDOM_SECRET
 

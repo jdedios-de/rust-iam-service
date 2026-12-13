@@ -12,3 +12,4 @@
 # IDEs and editors
 .idea/
 .vscode/
+.env.test
