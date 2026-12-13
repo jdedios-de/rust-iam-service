@@ -2,6 +2,7 @@ use rust_iam_service::{
     application::use_cases::{
         authenticate_identity::{
             AuthenticateIdentity, AuthenticateIdentityCommand, AuthenticateIdentityError,
+            AuthenticationTokenDependencies,
         },
         register_identity::{RegisterIdentity, RegisterIdentityCommand},
     },
@@ -87,10 +88,12 @@ async fn authentication_works_with_postgres() {
         credential_repository,
         Argon2PasswordHasher,
         dummy_password_hash,
-        token_issuer,
-        PostgresRefreshTokenRepository::new(pool.clone()),
-        SecureRefreshTokenGenerator,
-        Duration::days(30),
+        AuthenticationTokenDependencies {
+            token_issuer,
+            refresh_token_repository: PostgresRefreshTokenRepository::new(pool.clone()),
+            refresh_token_generator: SecureRefreshTokenGenerator,
+            refresh_token_lifetime: Duration::days(30),
+        },
     );
 
     // Correct password should authenticate

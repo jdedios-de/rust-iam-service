@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use chrono::Duration;
 use rocket::http::{ContentType, Header, Status};
 use rocket::local::asynchronous::Client;
 use serde_json::{Value, json};
@@ -9,8 +10,10 @@ use rust_iam_service::application::ports::password_hasher::PasswordHasher;
 
 use rust_iam_service::{
     application::use_cases::{
-        authenticate_identity::AuthenticateIdentity, change_password::ChangePassword,
-        logout_identity::LogoutIdentity, refresh_identity::RefreshIdentity,
+        authenticate_identity::{AuthenticateIdentity, AuthenticationTokenDependencies},
+        change_password::ChangePassword,
+        logout_identity::LogoutIdentity,
+        refresh_identity::RefreshIdentity,
         register_identity::RegisterIdentity,
     },
     infrastructure::{
@@ -80,10 +83,12 @@ async fn http_authentication_flow_works() {
         credential_repository,
         Argon2PasswordHasher,
         dummy_password_hash,
-        token_issuer,
-        PostgresRefreshTokenRepository::new(pool.clone()),
-        SecureRefreshTokenGenerator,
-        chrono::Duration::days(30),
+        AuthenticationTokenDependencies {
+            token_issuer,
+            refresh_token_repository: PostgresRefreshTokenRepository::new(pool.clone()),
+            refresh_token_generator: SecureRefreshTokenGenerator,
+            refresh_token_lifetime: Duration::days(30),
+        },
     ));
 
     let refresh_identity = Arc::new(RefreshIdentity::new(

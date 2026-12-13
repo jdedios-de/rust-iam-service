@@ -12,6 +12,14 @@ use crate::application::ports::{
     refresh_token_repository::{RefreshTokenRepository, RefreshTokenRepositoryError},
     token_issuer::{TokenIssuer, TokenIssuerError},
 };
+
+pub struct AuthenticationTokenDependencies<RefreshRepo, Generator, Issuer> {
+    pub token_issuer: Issuer,
+    pub refresh_token_repository: RefreshRepo,
+    pub refresh_token_generator: Generator,
+    pub refresh_token_lifetime: Duration,
+}
+
 use crate::domain::{
     entities::refresh_token::RefreshToken, value_objects::email_address::EmailAddress,
 };
@@ -70,20 +78,17 @@ where
         credential_repository: CredentialRepo,
         password_hasher: Hasher,
         dummy_password_hash: String,
-        token_issuer: Issuer,
-        refresh_token_repository: RefreshRepo,
-        refresh_token_generator: Generator,
-        refresh_token_lifetime: Duration,
+        token_dependencies: AuthenticationTokenDependencies<RefreshRepo, Generator, Issuer>,
     ) -> Self {
         Self {
             identity_repository,
             credential_repository,
             password_hasher,
             dummy_password_hash,
-            token_issuer,
-            refresh_token_repository,
-            refresh_token_generator,
-            refresh_token_lifetime,
+            token_issuer: token_dependencies.token_issuer,
+            refresh_token_repository: token_dependencies.refresh_token_repository,
+            refresh_token_generator: token_dependencies.refresh_token_generator,
+            refresh_token_lifetime: token_dependencies.refresh_token_lifetime,
         }
     }
 

@@ -1,3 +1,4 @@
+use chrono::Duration;
 use std::sync::Arc;
 
 use rust_iam_service::application::ports::password_hasher::PasswordHasher;
@@ -11,7 +12,8 @@ use rust_iam_service::infrastructure::{
 
 use rust_iam_service::{
     application::use_cases::{
-        authenticate_identity::AuthenticateIdentity, register_identity::RegisterIdentity,
+        authenticate_identity::{AuthenticateIdentity, AuthenticationTokenDependencies},
+        register_identity::RegisterIdentity,
     },
     infrastructure::{
         persistence::postgres::{
@@ -62,6 +64,8 @@ async fn main() -> Result<(), Box<rocket::Error>> {
 
     let authentication_hasher = Argon2PasswordHasher;
 
+    let refresh_token_lifetime = Duration::days(7);
+
     let dummy_password = generate_random_secret();
 
     let dummy_password_hash = authentication_hasher
@@ -102,10 +106,12 @@ async fn main() -> Result<(), Box<rocket::Error>> {
         credential_repository,
         authentication_hasher,
         dummy_password_hash,
-        token_issuer,
-        PostgresRefreshTokenRepository::new(pool.clone()),
-        SecureRefreshTokenGenerator,
-        chrono::Duration::days(30),
+        AuthenticationTokenDependencies {
+            token_issuer,
+            refresh_token_repository: PostgresRefreshTokenRepository::new(pool.clone()),
+            refresh_token_generator: SecureRefreshTokenGenerator,
+            refresh_token_lifetime,
+        },
     ));
 
     let logout_identity = Arc::new(LogoutIdentity::new(

@@ -23,6 +23,7 @@ use crate::application::ports::{
 
 use crate::application::use_cases::authenticate_identity::{
     AuthenticateIdentity, AuthenticateIdentityCommand, AuthenticateIdentityError,
+    AuthenticationTokenDependencies,
 };
 
 use crate::domain::{
@@ -201,10 +202,12 @@ async fn create_authentication_use_case() -> AuthenticateIdentity<
         },
         FakeAuthenticationHasher,
         "fake-password-hash".to_string(),
-        FakeTokenIssuer,
-        FakeRefreshTokenRepository,
-        FakeRefreshTokenGenerator,
-        Duration::days(30),
+        AuthenticationTokenDependencies {
+            token_issuer: FakeTokenIssuer,
+            refresh_token_repository: FakeRefreshTokenRepository,
+            refresh_token_generator: FakeRefreshTokenGenerator,
+            refresh_token_lifetime: Duration::days(30),
+        },
     )
 }
 
@@ -241,10 +244,12 @@ async fn create_authentication_use_case_with_status(
         },
         FakeAuthenticationHasher,
         "fake-password-hash".to_string(),
-        FakeTokenIssuer,
-        FakeRefreshTokenRepository,
-        FakeRefreshTokenGenerator,
-        Duration::days(30),
+        AuthenticationTokenDependencies {
+            token_issuer: FakeTokenIssuer,
+            refresh_token_repository: FakeRefreshTokenRepository,
+            refresh_token_generator: FakeRefreshTokenGenerator,
+            refresh_token_lifetime: Duration::days(30),
+        },
     )
 }
 
@@ -291,10 +296,12 @@ async fn authentication_rejects_unknown_identity() {
         FakePasswordCredentialRepository { credential: None },
         FakeAuthenticationHasher,
         "dummy-test-hash".to_string(),
-        FakeTokenIssuer,
-        FakeRefreshTokenRepository,
-        FakeRefreshTokenGenerator,
-        Duration::days(30),
+        AuthenticationTokenDependencies {
+            token_issuer: FakeTokenIssuer,
+            refresh_token_repository: FakeRefreshTokenRepository,
+            refresh_token_generator: FakeRefreshTokenGenerator,
+            refresh_token_lifetime: Duration::days(30),
+        },
     );
 
     let result = use_case
