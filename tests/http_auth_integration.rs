@@ -1,10 +1,10 @@
-use std::net::{IpAddr, Ipv4Addr, SocketAddr};
-use std::sync::Arc;
 use async_trait::async_trait;
 use chrono::Duration;
 use rocket::http::{ContentType, Header, Status};
 use rocket::local::asynchronous::Client;
 use serde_json::{Value, json};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::sync::Arc;
 use uuid::Uuid;
 
 const TEST_REMOTE: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 8000);
@@ -35,7 +35,9 @@ use rust_iam_service::{
     interfaces::http::{app_state::AppState, build_rocket},
 };
 
-use rust_iam_service::application::ports::auth_rate_limiter::{AuthRateLimitScope, AuthRateLimiter, AuthRateLimiterError};
+use rust_iam_service::application::ports::auth_rate_limiter::{
+    AuthRateLimitScope, AuthRateLimiter, AuthRateLimiterError,
+};
 
 struct AllowAllRateLimiter;
 

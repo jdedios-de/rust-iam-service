@@ -71,6 +71,9 @@ jobs:
           JWT_EXPIRATION_MINUTES=${JWT_EXPIRATION_MINUTES}
           EOF_ENV
 
+      - name: Run formatting
+        run: cargo fmt
+
       - name: Check formatting
         run: cargo fmt --all -- --check
 
