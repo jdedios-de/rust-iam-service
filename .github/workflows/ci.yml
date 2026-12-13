@@ -71,9 +71,6 @@ jobs:
           JWT_EXPIRATION_MINUTES=${JWT_EXPIRATION_MINUTES}
           EOF_ENV
 
-      - name: Check Redis connection
-        run: redis-cli -h 127.0.0.1 -p 6379 ping
-
       - name: Check formatting
         run: cargo fmt --all -- --check
 
