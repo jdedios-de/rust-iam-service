@@ -11,11 +11,11 @@ use crate::application::use_cases::refresh_identity::{
 
 use crate::interfaces::http::rate_limiting::{LoginRateLimit, RegistrationRateLimit};
 
-use crate::interfaces::http::dto::{RefreshTokenRequest, RefreshTokenResponse};
+use crate::interfaces::http::dto::requests::{RefreshTokenRequest, RefreshTokenResponse};
 
 use crate::application::ports::token_verifier::TokenVerifier;
 
-use crate::interfaces::http::dto::VerifyTokenResponse;
+use crate::interfaces::http::dto::responses::VerifyTokenResponse;
 
 use crate::application::use_cases::authenticate_identity::{
     AuthenticateIdentityCommand, AuthenticateIdentityError,
@@ -25,9 +25,9 @@ use crate::application::use_cases::logout_identity::{LogoutIdentityCommand, Logo
 
 use crate::application::use_cases::change_password::{ChangePasswordCommand, ChangePasswordError};
 
-use crate::interfaces::http::dto::ChangePasswordRequest;
+use crate::interfaces::http::dto::requests::ChangePasswordRequest;
 
-use crate::interfaces::http::dto::{LoginRequest, LoginResponse};
+use crate::interfaces::http::dto::requests::{LoginRequest, LoginResponse};
 
 use crate::application::use_cases::register_identity::{
     RegisterIdentityCommand, RegisterIdentityError,
@@ -35,7 +35,7 @@ use crate::application::use_cases::register_identity::{
 
 use crate::interfaces::http::{
     app_state::AppState,
-    dto::{RegisterRequest, RegisterResponse},
+    dto::requests::{RegisterRequest, RegisterResponse},
 };
 
 #[derive(Debug, Serialize, ToSchema)]

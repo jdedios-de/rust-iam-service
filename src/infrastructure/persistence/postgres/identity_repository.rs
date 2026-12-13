@@ -9,7 +9,7 @@ use crate::domain::{
         user_id::UserId,
     },
 };
-
+#[derive(Clone)]
 pub struct PostgresIdentityRepository {
     pool: PgPool,
 }

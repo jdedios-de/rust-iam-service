@@ -7,6 +7,7 @@ use crate::application::ports::registration_transaction::{
 use crate::domain::entities::{identity::Identity, password_credential::PasswordCredential};
 use crate::domain::value_objects::identity_status::IdentityStatus;
 
+#[derive(Clone)]
 pub struct PostgresRegistrationTransaction {
     pool: PgPool,
 }

@@ -1,12 +1,12 @@
 use utoipa::openapi::security::{HttpAuthScheme, HttpBuilder, SecurityScheme};
 use utoipa::{Modify, OpenApi};
 
-use super::dto::{
+use crate::interfaces::http::dto::requests::{
     ChangePasswordRequest, LoginRequest, LoginResponse, RefreshTokenRequest, RefreshTokenResponse,
     RegisterRequest, RegisterResponse, VerifyTokenResponse,
 };
 
-use super::routes::auth::{
+use crate::interfaces::http::routes::auth::{
     __path_change_password, __path_login, __path_logout, __path_refresh, __path_register,
     __path_verify_token, ApiError,
 };

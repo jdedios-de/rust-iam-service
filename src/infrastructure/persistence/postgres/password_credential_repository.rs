@@ -8,7 +8,7 @@ use crate::application::ports::password_credential_repository::{
 use crate::domain::{
     entities::password_credential::PasswordCredential, value_objects::identity_id::IdentityId,
 };
-
+#[derive(Clone)]
 pub struct PostgresPasswordCredentialRepository {
     pool: PgPool,
 }

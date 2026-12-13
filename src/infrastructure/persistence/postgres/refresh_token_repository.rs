@@ -10,6 +10,7 @@ use crate::domain::{
     value_objects::identity_id::IdentityId,
 };
 
+#[derive(Clone)]
 pub struct PostgresRefreshTokenRepository {
     pool: PgPool,
 }
