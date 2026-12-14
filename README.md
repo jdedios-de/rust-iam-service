@@ -1,59 +1,94 @@
 # Rust IAM Service
 
-<img width="1536" height="1024" alt="image" src="https://github.com/user-attachments/assets/726c72a9-c4bc-427b-b888-166205c4a7d4" />
+A backend Identity and Access Management (IAM) REST API built with **Rust, Rocket, PostgreSQL, SQLx and Redis**, following Clean Architecture principles.
 
-A backend Identity and Access Management (IAM) REST API built with Rust, Rocket, PostgreSQL, and SQLx, following Clean Architecture principles.
+The service provides identity registration, password authentication, JWT access tokens, refresh-token rotation, token reuse detection, logout, password changes and Redis-backed rate limiting.
 
-The project focuses on secure identity registration, authentication, JWT access tokens, refresh-token rotation, and logout through refresh-token revocation.
+It includes Docker Compose deployment with Nginx as a reverse proxy and GitHub Actions CI.
 
 ---
 
-## Overview
+## Table of Contents
 
-The Rust IAM Service provides authentication and identity-management functionality through a versioned REST API.
+- [Features](#features)
+- [Technology Stack](#technology-stack)
+- [Architecture](#architecture)
+- [Project Structure](#project-structure)
+- [Authentication API](#authentication-api)
+- [Security](#security)
+- [Docker Deployment](#docker-deployment)
+- [Environment Configuration](#environment-configuration)
+- [Running Locally](#running-locally)
+- [Testing](#testing)
+- [Continuous Integration](#continuous-integration)
+- [Roadmap](#roadmap)
 
-The application follows Clean Architecture principles to separate business rules from frameworks, persistence, and external security libraries.
+---
 
-### Main Objectives
+## Features
 
-- Implement identity registration and authentication.
+### Identity Management
+- Identity registration associated with a user UUID.
+- Email address validation.
+- Minimum password length of 12 characters.
+- Duplicate identity detection.
+- Transactional identity and credential persistence.
+- Password changes with current-password verification.
 
-- Securely hash and verify passwords using Argon2.
+### Authentication
+- Email and password authentication.
+- Argon2 password hashing and verification.
+- JWT access-token issuance and verification.
+- Configurable JWT issuer and expiration.
+- Secure refresh-token generation.
+- Refresh-token rotation.
+- Refresh-token reuse detection.
+- Token-family revocation after detected reuse.
+- Logout and refresh-token revocation.
 
-- Issue and verify JWT access tokens.
+### Rate Limiting
+- Redis-backed authentication rate limiting.
+- Independent login and registration limits.
+- Five requests per minute per client IP for each endpoint by default.
+- Atomic Redis counter updates using Lua scripts.
+- Shared rate-limit state across application instances.
+- HTTP `429 Too Many Requests` responses when limits are exceeded.
+- Fail-closed behavior when the rate-limiting dependency is unavailable.
 
-- Generate and rotate refresh tokens.
+### API Documentation
+- OpenAPI specification generated using Utoipa.
+- Interactive Swagger UI.
+- Versioned REST API under `/api/v1/auth`.
 
-- Detect refresh-token reuse.
-
-- Revoke refresh tokens during logout.
-
-- Persist identity and token data in PostgreSQL.
-
-- Expose authentication functionality through a versioned REST API.
-
-- Document API endpoints using OpenAPI and Swagger UI.
-
-- Maintain automated testing and CI workflows.
-
+### Deployment
+- Multi-stage Docker build.
+- Docker Compose orchestration.
+- Nginx reverse proxy.
+- Separate proxy and internal database networks.
+- Persistent PostgreSQL and Redis volumes.
+- Trusted reverse-proxy client IP configuration.
 
 ---
 
 ## Technology Stack
 
-|Technology|Purpose|
+| Technology | Purpose |
 |---|---|
-|Rust|Backend programming language|
-|Rocket|HTTP framework|
-|PostgreSQL|Relational database|
-|SQLx|Asynchronous database access|
-|Argon2|Password hashing|
-|JWT|Access-token authentication|
-|SHA-256|Refresh-token hashing|
-|Utoipa|OpenAPI specification generation|
-|Swagger UI|Interactive API documentation|
-|GitHub Actions|Continuous integration|
-|Radis|Shared authentication rate-limiting storage|
+| Rust 2024 | Backend programming language |
+| Rocket 0.5 | Asynchronous HTTP framework |
+| PostgreSQL 17 | Relational database |
+| SQLx 0.8 | Asynchronous database access and migrations |
+| Redis 7 | Distributed rate-limit storage |
+| Argon2 | Password hashing |
+| JSON Web Tokens | Access-token authentication |
+| SHA-256 | Refresh-token hashing |
+| Tokio | Asynchronous runtime |
+| Utoipa | OpenAPI generation |
+| Swagger UI | Interactive API documentation |
+| Docker | Containerization |
+| Docker Compose | Service orchestration |
+| Nginx | Reverse proxy |
+| GitHub Actions | Continuous integration |
 
 ---
 
@@ -61,372 +96,394 @@ The application follows Clean Architecture principles to separate business rules
 
 The project follows Clean Architecture principles.
 
-The dependency direction is oriented toward the domain and application layers.
+Dependencies point inward toward the domain and application layers. Infrastructure and HTTP frameworks implement the interfaces defined by the application.
 
 ### Domain Layer
 
-Contains the core business entities and rules without depending on Rocket, PostgreSQL, or external security libraries.
+`src/domain/`
 
-Core entities include:
+Contains core business entities and value objects.
 
+Entities:
 - Identity
-
 - PasswordCredential
-
 - RefreshToken
 
+Value objects:
+- EmailAddress
+- IdentityId
+- IdentityStatus
+- UserId
+
+The domain layer contains business rules without depending on Rocket, PostgreSQL or Redis.
 
 ### Application Layer
 
-Contains application use cases and the interfaces (ports) required to execute them.
+`src/application/`
 
-Implemented use cases:
+Contains use cases and application ports.
 
-- `RegisterIdentity`
+Use cases:
+- RegisterIdentity
+- AuthenticateIdentity
+- RefreshIdentity
+- LogoutIdentity
+- ChangePassword
 
-- `AuthenticateIdentity`
-
-- `RefreshIdentity`
-
-- `LogoutIdentity`
-
-- `ChangePassword` 
-
-- `Authentication rate limiting.`
-
-
-Application ports define contracts for:
-
-- Identity persistence.
-
-- Password credential persistence.
-
-- Password hashing.
-
-- Refresh-token generation.
-
-- Refresh-token persistence.
-
-- Registration transactions.
-
-- Token issuance.
-
-- Token verification.
-
-
-The application layer coordinates authentication workflows through these abstractions rather than depending directly on infrastructure implementations.
+Ports define contracts for:
+- Identity persistence
+- Password credential persistence
+- Password hashing
+- Refresh-token generation
+- Refresh-token persistence
+- Registration transactions
+- Token issuance and verification
+- Authentication rate limiting
 
 ### Infrastructure Layer
 
-- Provides implementations of application ports, including:
+`src/infrastructure/`
 
-- PostgreSQL repositories and registration transactions.
+Implements application ports.
 
-- Argon2 password hashing.
-
-- JWT token issuance and verification.
-
-- Secure refresh-token generation.
-
-- Redis-backed authentication rate limiting.
-
-The Redis rate limiter uses atomic Lua scripts to maintain request counters with fixed time windows, allowing rate-limit state to be shared through Redis.
+Components include:
+- PostgreSQL repositories
+- PostgreSQL registration transactions
+- Argon2 password hasher
+- JWT token issuer and verifier
+- Refresh-token generator
+- Redis rate limiter
 
 ### HTTP Interface Layer
+
+`src/interfaces/http/`
 
 Provides the external REST API using Rocket.
 
 Responsibilities include:
+- HTTP routing
+- Request and response DTOs
+- Authentication handlers
+- Client IP resolution
+- Rate-limit request guards
+- OpenAPI documentation
+- Swagger UI integration
 
-- HTTP routing.
+### Bootstrap Layer
 
-- Request and response DTOs.
+`src/bootstrap/`
 
-- Authentication endpoints.
-
-- API error responses.
-
-- OpenAPI specification.
-
-- Swagger UI integration.
-
+Responsible for application initialization, configuration loading, database initialization, repositories and rate-limiter construction.
 
 ---
 
 ## Project Structure
 
-The following is a high-level view of the project structure:
+```text
+rust-iam-service
 
-```
-rust-iam-service/
-│
-├── migrations/
-│   ├── 20261210120000_create_identities.sql
-│   ├── 20261210160000_add_user_id_to_identities.sql
-│   └── 20261210170000_create_refresh_tokens.sql
-│
-├── src/
-│   ├── application/
-│   │   ├── ports/
-│   │   │   ├── identity_repository.rs
-│   │   │   ├── password_credential_repository.rs
-│   │   │   ├── password_hasher.rs
-│   │   │   ├── refresh_token_generator.rs
-│   │   │   ├── refresh_token_repository.rs
-│   │   │   ├── registration_transaction.rs
-│   │   │   ├── token_issuer.rs
-│   │   │   └── token_verifier.rs
-│   │   │
-│   │   └── use_cases/
-│   │       ├── authenticate_identity.rs
-│   │       ├── logout_identity.rs
-│   │       ├── refresh_identity.rs
-│   │       ├── register_identity.rs
-│   │       └── tests/
-│   │           ├── authenticate_identity_tests.rs
-│   │           ├── logout_identity_tests.rs
-│   │           └── refresh_identity_tests.rs
-│   │
-│   ├── bootstrap/
-│   │
-│   ├── domain/
-│   │   └── entities/
-│   │       ├── identity.rs
-│   │       ├── password_credential.rs
-│   │       └── refresh_token.rs
-│   │
-│   ├── infrastructure/
-│   │
-│   └── interfaces/
-│       └── http/
-│           ├── app_state.rs
-│           ├── dto.rs
-│           ├── openapi.rs
-│           └── routes/
-│               └── auth.rs
-│
-├── tests/
-│
-├── Cargo.toml
 ├── Cargo.lock
-└── README.md
+
+├── Cargo.toml
+
+├── compose.yaml
+
+├── Dockerfile
+
+├── migrations
+
+│   ├── 20261210120000_create_identities.sql
+
+│   ├── 20261210160000_add_user_id_to_identities.sql
+
+│   └── 20261210170000_create_refresh_tokens.sql
+
+├── nginx
+
+│   └── conf.d
+
+│       └── default.conf
+
+├── README.md
+
+├── src
+
+│   ├── application
+
+│   │   ├── mod.rs
+
+│   │   ├── ports
+
+│   │   │   ├── auth_rate_limiter.rs
+
+│   │   │   ├── identity_repository.rs
+
+│   │   │   ├── mod.rs
+
+│   │   │   ├── password_credential_repository.rs
+
+│   │   │   ├── password_hasher.rs
+
+│   │   │   ├── refresh_token_generator.rs
+
+│   │   │   ├── refresh_token_repository.rs
+
+│   │   │   ├── registration_transaction.rs
+
+│   │   │   ├── token_issuer.rs
+
+│   │   │   └── token_verifier.rs
+
+│   │   └── use_cases
+
+│   │       ├── authenticate_identity.rs
+
+│   │       ├── change_password.rs
+
+│   │       ├── logout_identity.rs
+
+│   │       ├── mod.rs
+
+│   │       ├── refresh_identity.rs
+
+│   │       ├── register_identity.rs
+
+│   │       └── tests
+
+│   │           ├── authenticate_identity_tests.rs
+
+│   │           ├── change_password_tests.rs
+
+│   │           ├── logout_identity_tests.rs
+
+│   │           ├── mod.rs
+
+│   │           └── refresh_identity_tests.rs
+
+│   ├── bootstrap
+
+│   │   ├── config.rs
+
+│   │   ├── database.rs
+
+│   │   ├── mod.rs
+
+│   │   ├── rate_limiter.rs
+
+│   │   └── repositories.rs
+
+│   ├── domain
+
+│   │   ├── entities
+
+│   │   │   ├── identity.rs
+
+│   │   │   ├── mod.rs
+
+│   │   │   ├── password_credential.rs
+
+│   │   │   └── refresh_token.rs
+
+│   │   ├── mod.rs
+
+│   │   ├── tests
+
+│   │   │   └── mod.rs
+
+│   │   └── value_objects
+
+│   │       ├── email_address.rs
+
+│   │       ├── identity_id.rs
+
+│   │       ├── identity_status.rs
+
+│   │       ├── mod.rs
+
+│   │       └── user_id.rs
+
+│   ├── infrastructure
+
+│   │   ├── mod.rs
+
+│   │   ├── persistence
+
+│   │   │   ├── mod.rs
+
+│   │   │   └── postgres
+
+│   │   │       ├── connection.rs
+
+│   │   │       ├── identity_repository.rs
+
+│   │   │       ├── mod.rs
+
+│   │   │       ├── password_credential_repository.rs
+
+│   │   │       ├── refresh_token_repository.rs
+
+│   │   │       └── registration_transaction.rs
+
+│   │   ├── rate_limiting
+
+│   │   │   ├── mod.rs
+
+│   │   │   └── redis_rate_limiter.rs
+
+│   │   └── security
+
+│   │       ├── argon2_password_hasher.rs
+
+│   │       ├── dummy_password.rs
+
+│   │       ├── jwt_token_issuer.rs
+
+│   │       ├── jwt_token_verifier.rs
+
+│   │       ├── mod.rs
+
+│   │       └── refresh_token_generator.rs
+
+│   ├── interfaces
+
+│   │   ├── http
+
+│   │   │   ├── app_state.rs
+
+│   │   │   ├── client_ip.rs
+
+│   │   │   ├── dto
+
+│   │   │   │   ├── mod.rs
+
+│   │   │   │   ├── requests.rs
+
+│   │   │   │   └── responses.rs
+
+│   │   │   ├── mod.rs
+
+│   │   │   ├── openapi.rs
+
+│   │   │   ├── rate_limiting.rs
+
+│   │   │   └── routes
+
+│   │   │       ├── auth.rs
+
+│   │   │       └── mod.rs
+
+│   │   └── mod.rs
+
+│   ├── lib.rs
+
+│   └── main.rs
+
+└── tests
+
+    ├── authentication_integration.rs
+
+    ├── http_auth_integration.rs
+
+    ├── jwt_token_integration.rs
+
+    ├── rate_limiting_integration.rs
+
+    ├── refresh_token_integration.rs
+
+    └── registration_integration.rs
 ```
 
 ---
 
-## Implemented Features
+## Authentication API
 
-### Identity Registration
+All authentication endpoints use the `/api/v1/auth` prefix.
 
-- Register an identity associated with a user UUID.
+### Base URLs
 
-- Validate email addresses.
+When running through Docker Compose and Nginx:
 
-- Enforce a minimum password length of 12 characters.
-
-- Hash passwords using Argon2.
-
-- Persist identity and password credential data.
-
-- Detect duplicate identities.
-
-- Use transaction handling for registration persistence.
-
-
-### Authentication
-
-- Authenticate using email and password.
-
-- Verify passwords against stored Argon2 hashes.
-
-- Issue JWT access tokens.
-
-- Generate refresh tokens.
-
-- Return identity and user identifiers with authentication results.
-
-- Reject invalid credentials.
-
-
-### JWT Access Tokens
-
-- Issue signed JWT access tokens.
-
-- Include identity and user association information.
-
-- Configure token issuer.
-
-- Configure access-token expiration.
-
-- Verify token signatures and claims.
-
-- Reject invalid or expired access tokens.
-
-
-### Refresh-Token Rotation
-
-- Generate refresh tokens.
-
-- Store token hashes rather than raw token values.
-
-- Associate tokens with a token family.
-
-- Rotate refresh tokens after successful refresh.
-
-- Track replacement-token relationships.
-
-- Detect refresh-token reuse.
-
-- Revoke compromised token families when reuse is detected.
-
-When a previously rotated refresh token is reused, the service rejects the request and invalidates the associated token family.
-
-### Logout
-
-- Provide a dedicated logout endpoint.
-
-- Accept a refresh token in the request body.
-
-- Revoke the supplied refresh token.
-
-- Return HTTP `204 No Content` when logout succeeds.
-
-- Prevent a revoked refresh token from being used to obtain another access token.
-
-
-### Identity Security
-
-- Keep password credentials separate from identity records.
-
-- Avoid exposing password hashes through API responses.
-
-- Return generic authentication errors.
-
-- Reject invalid and expired authentication tokens.
-
-### Authentication Security Improvements
-
-- Generic authentication errors to reduce account enumeration.
-- Dummy Argon2 password-hash verification for unknown identities to reduce login timing discrepancies.
-- Password verification before checking whether an identity is eligible to authenticate.
-- Required JWT claims validation, including `exp`, `iss`, and `sub`.
-- Avoidance of `Debug` implementations on command structures containing sensitive credentials or tokens.
-
-### Authentication Rate Limiting
-
-- Independent rate-limit counters for each endpoint.
-
-- Client IP-based rate-limit keys.
-
-- Five requests per minute per client IP for each endpoint by default.
-
-- Atomic Redis counter updates using Lua scripts.
-
-- HTTP 429 Too Many Requests responses when limits are exceeded.
-
-- Fail-closed behavior when the rate-limiting dependency is unavailable. 
-The rate limiter is implemented behind an application port, keeping the HTTP interface independent of the Redis infrastructure implementation.
----
-
-## REST API
-
-The API is exposed under the `/api/v1/auth` route prefix.
-
-### Base URL
-
+```text
+http://localhost
 ```
+
+When running Rocket directly:
+
+```text
 http://127.0.0.1:8000
 ```
 
-### API Versioning
+### API Endpoint Summary
 
-All authentication endpoints are grouped under:
-
-```
-/api/v1/auth
-```
-
-The version prefix makes future API evolution easier while providing a consistent endpoint structure.
-
-### Swagger UI and OpenAPI
-
-Interactive API documentation is available through Swagger UI.
-
-- **Swagger UI:** http://127.0.0.1:8000/swagger-ui/
-
-- **OpenAPI JSON:** http://127.0.0.1:8000/api-docs/openapi.json
-
-
-The OpenAPI specification documents the authentication endpoints, request bodies, response codes, and authentication-related schemas.
-
-### Endpoint Summary
-
-|Method|Endpoint|Description|
+| Method | Endpoint | Description |
 |---|---|---|
-|POST|`/api/v1/auth/register`|Register a new identity|
-|POST|`/api/v1/auth/login`|Authenticate an identity|
-|GET|`/api/v1/auth/verify`|Verify a JWT access token|
-|POST|`/api/v1/auth/refresh`|Rotate a refresh token|
-|POST|`/api/v1/auth/logout`|Revoke a refresh token and log out|
+| POST | `/api/v1/auth/register` | Register a new identity |
+| POST | `/api/v1/auth/login` | Authenticate an identity |
+| GET | `/api/v1/auth/verify` | Verify an access token |
+| POST | `/api/v1/auth/refresh` | Rotate refresh tokens |
+| POST | `/api/v1/auth/logout` | Revoke a refresh token |
+| POST | `/api/v1/auth/change-password` | Change account password |
+
+### Swagger UI
+
+Interactive API documentation:
+
+```text
+http://localhost/swagger-ui/
+```
+
+OpenAPI JSON:
+
+```text
+http://localhost/api-docs/openapi.json
+```
+
+For direct Rocket access, replace `localhost` with `127.0.0.1:8000`.
 
 ### 1. Register Identity
 
-**Endpoint**
+`POST /api/v1/auth/register`
 
-```
-POST /api/v1/auth/register
-Content-Type: application/json
-```
+Request:
 
-**Request**
-
-```
+```json
 {
   "user_id": "550e8400-e29b-41d4-a716-446655440000",
   "email": "user@example.com",
-  "password": "StrongPassword2026!"
+  "password": "StrongPassword123!"
 }
 ```
 
-**Successful response — HTTP 200**
+Successful response: `200 OK`
 
-```
+```json
 {
   "identity_id": "IDENTITY_UUID",
   "message": "Identity registered successfully"
 }
 ```
 
-**Possible errors**
-
-|HTTP Status|Description|
-|---|---|
-|400|Invalid email address|
-|400|Password does not meet minimum length|
-|409|Identity already exists|
-|500|Registration failed|
+Possible responses:
+- `400` Invalid email or password.
+- `409` Identity already exists.
+- `500` Registration failed.
 
 ### 2. Authenticate Identity
 
-**Endpoint**
+`POST /api/v1/auth/login`
 
-```
-POST /api/v1/auth/login
-Content-Type: application/json
-```
+Request:
 
-**Request**
-
-```
+```json
 {
   "email": "user@example.com",
-  "password": "StrongPassword2026!"
+  "password": "StrongPassword123!"
 }
 ```
 
-**Successful response — HTTP 200**
+Successful response: `200 OK`
 
-```
+```json
 {
   "identity_id": "IDENTITY_UUID",
   "user_id": "USER_UUID",
@@ -436,25 +493,24 @@ Content-Type: application/json
 }
 ```
 
-**Possible errors**
-
-|HTTP Status|Description|
-|---|---|
-|401|Invalid email or password|
-|500|Authentication service unavailable|
+Possible responses:
+- `401` Invalid email or password.
+- `429` Rate limit exceeded.
+- `500` Authentication service unavailable.
 
 ### 3. Verify Access Token
 
-**Endpoint**
+`GET /api/v1/auth/verify`
 
-```
-GET /api/v1/auth/verify
+Header:
+
+```http
 Authorization: Bearer ACCESS_TOKEN
 ```
 
-**Successful response — HTTP 200**
+Successful response: `200 OK`
 
-```
+```json
 {
   "valid": true,
   "identity_id": "IDENTITY_UUID",
@@ -462,33 +518,24 @@ Authorization: Bearer ACCESS_TOKEN
 }
 ```
 
-**Possible errors**
-
-|HTTP Status|Description|
-|---|---|
-|401|Missing or invalid authorization header|
-|401|Invalid or expired access token|
+Possible responses:
+- `401` Missing, invalid or expired access token.
 
 ### 4. Refresh Access Token
 
-**Endpoint**
+`POST /api/v1/auth/refresh`
 
-```
-POST /api/v1/auth/refresh
-Content-Type: application/json
-```
+Request:
 
-**Request**
-
-```
+```json
 {
   "refresh_token": "REFRESH_TOKEN"
 }
 ```
 
-**Successful response — HTTP 200**
+Successful response: `200 OK`
 
-```
+```json
 {
   "identity_id": "IDENTITY_UUID",
   "user_id": "USER_UUID",
@@ -498,315 +545,411 @@ Content-Type: application/json
 }
 ```
 
-A successful refresh issues a new access token and a replacement refresh token.
+A successful refresh rotates the refresh token. The previous token must not be reused.
 
-The previous refresh token must not be reused.
-
-**Possible errors**
-
-|HTTP Status|Description|
-|---|---|
-|401|Invalid or expired refresh token|
-|401|Refresh-token reuse detected|
-|500|Authentication service unavailable|
+Possible responses:
+- `401` Invalid or expired refresh token.
+- `401` Refresh-token reuse detected.
+- `500` Authentication service unavailable.
 
 ### 5. Logout
 
-**Endpoint**
+`POST /api/v1/auth/logout`
 
-```
-POST /api/v1/auth/logout
-Content-Type: application/json
-```
+Request:
 
-**Request**
-
-```
+```json
 {
   "refresh_token": "REFRESH_TOKEN"
 }
 ```
 
-**Successful response**
+Successful response:
 
-```
+```http
 204 No Content
 ```
 
-A successful logout revokes the supplied refresh token.
+The supplied refresh token is revoked and cannot be used to obtain another access token.
 
-The revoked refresh token cannot subsequently be used to obtain another access token.
+### 6. Change Password
 
-**Possible errors**
+`POST /api/v1/auth/change-password`
 
-|HTTP Status|Description|
+Header:
+
+```http
+Authorization: Bearer ACCESS_TOKEN
+```
+
+Request:
+
+```json
+{
+  "current_password": "OldStrongPassword123!",
+  "new_password": "NewStrongPassword456!"
+}
+```
+
+Successful response:
+
+```http
+204 No Content
+```
+
+Possible responses:
+- `400` New password does not meet security requirements.
+- `401` Missing or invalid access token, or incorrect current password.
+- `503` Password change service unavailable.
+
+A successful password change also revokes refresh tokens.
+
+---
+
+## Security
+
+The service implements several authentication security measures.
+
+### Password Security
+- Argon2 password hashing.
+- Separate password credential persistence.
+- Minimum password length enforcement.
+- Generic authentication errors.
+- Dummy password-hash verification for unknown identities to reduce timing discrepancies.
+
+### Token Security
+- Signed JWT access tokens.
+- Required JWT claim validation, including expiration, issuer and subject.
+- SHA-256 hashing of refresh tokens before persistence.
+- Refresh-token rotation.
+- Refresh-token reuse detection.
+- Token-family revocation.
+- Refresh-token revocation on logout and password change.
+
+### Rate-Limit Security
+- Independent login and registration counters.
+- Redis atomic Lua scripts.
+- Client-IP-based rate-limit keys.
+- Fail-closed behavior when Redis is unavailable.
+
+### Trusted Reverse Proxy
+
+The application uses `rocket_client_addr` to resolve client IP addresses.
+
+The deployment configuration trusts the Nginx proxy at:
+
+```text
+172.30.0.2/32
+```
+
+Nginx overwrites the forwarded IP header using the source address it sees:
+
+```nginx
+proxy_set_header X-Forwarded-For $remote_addr;
+```
+
+The application must trust only explicitly configured proxy addresses. Never trust arbitrary client-supplied forwarding headers.
+
+If deploying behind an additional load balancer or CDN, configure and validate the trusted proxy chain before deployment.
+
+---
+
+## Docker Deployment
+
+The repository includes:
+- `Dockerfile`
+- `compose.yaml`
+- `nginx/conf.d/default.conf`
+
+The Compose deployment contains four services:
+
+| Service | Purpose |
 |---|---|
-|500|Logout service unavailable|
+| nginx | HTTP reverse proxy |
+| app | Rust IAM API |
+| postgres | PostgreSQL database |
+| redis | Rate-limit storage |
+
+### Network Architecture
+
+Two Docker networks are configured:
+
+**Proxy network**
+- Connects Nginx and the application.
+- Subnet: `172.30.0.0/24`.
+- Nginx: `172.30.0.2`.
+- Application: `172.30.0.3`.
+
+**Database network**
+- Internal Docker network.
+- Connects the application, PostgreSQL and Redis.
+- Keeps database services off the public host network.
+
+PostgreSQL and Redis do not publish host ports in the supplied Compose configuration.
+
+### Configure Environment
+
+Create the environment file:
+
+```bash
+cp .env.example .env
+```
+
+If `.env.example` does not exist, create `.env` manually using the configuration below.
+
+```dotenv
+POSTGRES_PASSWORD=REPLACE_WITH_STRONG_PASSWORD
+
+DATABASE_URL=postgres://iam_user:REPLACE_WITH_STRONG_PASSWORD@postgres:5432/rust_iam
+
+JWT_SECRET=REPLACE_WITH_A_SECURE_RANDOM_SECRET
+JWT_ISSUER=rust-iam-service
+JWT_EXPIRATION_MINUTES=15
+
+REDIS_URL=redis://redis:6379
+TRUSTED_PROXY_CIDRS=172.30.0.2/32
+```
+
+Use the same PostgreSQL password in `POSTGRES_PASSWORD` and `DATABASE_URL`.
+
+Never commit real credentials or JWT secrets.
+
+### Start the Deployment
+
+Build and start all services:
+
+```bash
+docker compose up -d --build
+```
+
+Check service status:
+
+```bash
+docker compose ps
+```
+
+View application logs:
+
+```bash
+docker compose logs -f app
+```
+
+View Nginx logs:
+
+```bash
+docker compose logs -f nginx
+```
+
+Validate Nginx configuration:
+
+```bash
+docker compose exec nginx nginx -t
+```
+
+Reload Nginx after configuration changes:
+
+```bash
+docker compose exec nginx nginx -s reload
+```
+
+### Verify the API
+
+```bash
+curl -i http://localhost/api/v1/auth/verify
+```
+
+Without a Bearer token, an HTTP `401 Unauthorized` response is expected.
+
+Open Swagger UI:
+
+```text
+http://localhost/swagger-ui/
+```
+
+### Stop Services
+
+```bash
+docker compose down
+```
+
+To remove persistent database and Redis volumes as well:
+
+```bash
+docker compose down -v
+```
+
+**Warning:** The second command permanently deletes the associated persisted database and Redis data.
+
+### HTTPS Production Note
+
+The supplied Compose configuration publishes ports 80 and 443, but publishing port 443 alone does not configure TLS.
+
+Before production deployment, configure an Nginx TLS server block, certificates, HTTP-to-HTTPS redirection and secure certificate renewal.
 
 ---
 
 ## Environment Configuration
 
-Create a `.env` file in the project root.
+The application requires the following environment variables:
 
-```
+| Variable | Description |
+|---|---|
+| `DATABASE_URL` | PostgreSQL connection string |
+| `JWT_SECRET` | Secret used for JWT signing |
+| `JWT_ISSUER` | JWT issuer claim |
+| `JWT_EXPIRATION_MINUTES` | Access-token lifetime in minutes |
+| `REDIS_URL` | Redis connection string |
+| `TRUSTED_PROXY_CIDRS` | Comma-separated trusted proxy CIDRs |
+| `POSTGRES_PASSWORD` | PostgreSQL password used by Docker Compose |
 
-DATABASE_URL=postgres://iam_app:YOUR_PASSWORD@127.0.0.1:5432/iam_db
+`TRUSTED_PROXY_CIDRS` is optional in the application configuration. If omitted, forwarded proxy headers are not trusted.
 
-JWT_SECRET=REPLACE_WITH_A_SECURE_RANDOM_SECRET
-
-JWT_ISSUER=rust-iam-service
-
-JWT_EXPIRATION_MINUTES=15
-
-REDIS_URL=redis://127.0.0.1:6379/
-```
-
-Create a `.env.test` file in the project root.
-
-```
-
-DATABASE_URL=postgres://iam_app:YOUR_PASSWORD@127.0.0.1:5432/iam_test_db
-
-JWT_SECRET=REPLACE_WITH_A_SECURE_RANDOM_SECRET
-
-JWT_ISSUER=rust-iam-service
-
-JWT_EXPIRATION_MINUTES=15
-
-REDIS_URL=redis://127.0.0.1:6379/
-```
-
-Use a secure, randomly generated JWT secret and never commit real credentials or secrets to version control.
+The `.env` and `.env.test` files must remain excluded from version control.
 
 ---
 
-## Running the Application
+## Running Locally
 
-Start the PostgreSQL database and configure the required environment variables.
+The simplest way to run the complete application stack is Docker Compose:
 
-Start the application:
-
+```bash
+docker compose up -d --build
 ```
+
+For native Rust development, first make PostgreSQL and Redis accessible from the host, configure the corresponding host connection URLs, and provide all required environment variables.
+
+Then run:
+
+```bash
 cargo run
 ```
 
-The API should be available at:
+The Rocket server listens on:
 
-```
+```text
 http://127.0.0.1:8000
-```
-
-Open the API documentation at:
-
-```
-http://127.0.0.1:8000/swagger-ui/
 ```
 
 ---
 
 ## Testing
 
-Run the complete test suite:
+The project includes domain, application, HTTP and infrastructure integration tests.
 
-```
-cargo test --all-targets
+### Run Tests
+
+```bash
+cargo test --locked --all-targets
 ```
 
-Check formatting:
+Integration tests that load `.env.test` require that file to exist in the project root and contain valid test database, Redis and JWT configuration.
 
+Example test environment:
+
+```dotenv
+DATABASE_URL=postgres://iam_service_app:iam_service_password@localhost:5432/iam_service_test
+REDIS_URL=redis://127.0.0.1:6379/
+JWT_SECRET=ci-only-test-secret-do-not-use-in-production-123456789
+JWT_ISSUER=rust-iam-service-ci
+JWT_EXPIRATION_MINUTES=15
 ```
+
+Use dedicated test services and never point integration tests at production databases.
+
+### Formatting
+
+```bash
 cargo fmt --all -- --check
 ```
 
-Run Clippy with warnings treated as errors:
+### Clippy
 
-```
+```bash
 cargo clippy --locked --all-targets -- -D warnings
 ```
 
-Check compilation:
+### Compilation
 
+```bash
+cargo check --locked --all-targets
 ```
-cargo check --all-targets
-```
-
-
-### Test Coverage Areas
-
-**Domain tests**
-
-- Identity domain behavior.
-
-- Identity value objects.
-
-- Domain invariants.
-
-
-**Application tests**
-
-- Successful authentication.
-
-- Identity registration.
-
-- Duplicate identity rejection.
-
-- Refresh-token lifecycle behavior.
-
-- Logout use-case behavior.
-
-- Application error handling.
-
-
-**Integration tests**
-
-- Identity registration and persistence.
-
-- Authentication workflows.
-
-- JWT issuance and verification.
-
-- Refresh-token rotation.
-
-- Refresh-token reuse detection.
-
-
-**HTTP integration tests**
-
-- Authentication endpoints.
-
-- Request and response handling.
-
-- HTTP status codes.
-
-- Database-level integrity constraints.
-
-- Explicit error handling.
-
-
-### Manual Authentication Lifecycle Verification
-
-The authentication lifecycle has been manually exercised, including:
-
-- Identity registration.
-
-- Login.
-
-- Duplicate registration.
-
-- Invalid credentials.
-
-- JWT verification.
-
-- Invalid access tokens.
-
-- Refresh-token rotation.
-
-- Refresh-token reuse detection.
-
-- Logout.
-
-- Rejection of a revoked refresh token.
-
-- Application restart and database persistence.
-
 
 ---
 
-## Security Considerations
+## Continuous Integration
 
-The service implements several security mechanisms:
+GitHub Actions runs the CI workflow on pushes and pull requests targeting `main`.
 
-- Argon2 password hashing.
+Workflow location:
 
-- JWT access-token verification.
+```text
+.github/workflows/ci.yml
+```
 
-- SHA-256 hashing of refresh tokens.
+The CI pipeline:
+1. Checks out the repository.
+2. Installs the stable Rust toolchain.
+3. Installs `rustfmt` and `clippy`.
+4. Starts PostgreSQL and Redis services.
+5. Creates `.env.test`.
+6. Checks Rust formatting.
+7. Runs Clippy with warnings treated as errors.
+8. Builds the application.
+9. Runs the test suite.
 
-- Refresh-token rotation.
-
-- Refresh-token reuse detection.
-
-- Token-family revocation after reuse detection.
-
-- Refresh-token revocation on logout.
-
-- Separation of password credentials from identity records.
-
-
-Never expose passwords, password hashes, JWT secrets, or live authentication tokens in logs, screenshots, or public repositories.
-
----
-
-**Current Project Status**
-
-|Feature|Status|
-|---|---|
-|Identity registration|Implemented|
-|Argon2 password hashing|Implemented|
-|Login timing mitigation|Implemented|
-|JWT issuance and verification|Implemented|
-|Required JWT claims|Implemented|
-|Refresh-token rotation|Implemented|
-|Refresh-token reuse detection|Implemented|
-|Token-family revocation|Implemented|
-|Logout and token revocation|Implemented|
-|Password change|Implemented|
-|Login rate limiting|Implemented|
-|Registration rate limiting|Implemented|
-|Redis rate-limiter adapter|Implemented|
-|Atomic Redis rate-limit counters |Implemented|
-|Redis cross-instance integration tests |Implemented|
-
-
-GitHub Actions CI is configured, and the project checks have been reported as passing.
+CI uses dedicated test credentials and services. These credentials must never be reused in production.
 
 ---
 
 ## Roadmap
 
+Potential future improvements:
+
+### Identity and Access Management
+- Role-based access control (RBAC).
+- Email verification.
+- Password reset and account recovery.
+- Identity lifecycle management.
+
 ### Security
-
-- [X] Dedicated Redis integration tests across multiple limiter instances.
-
-- [X] Trusted reverse-proxy client IP configuration.
-    
-- [ ] Password reset workflow.
-    
-- [ ] Email verification.
-    
-- [ ] Security audit logging.
-    
-- [ ] Expanded authentication security tests.
-    
-
-### Identity and Authorization
-
-- [ ] Role-based access control (RBAC).
-    
-- [ ] Identity lifecycle management.
-    
-- [ ] Account recovery workflows.
-    
+- Security audit logging.
+- Expanded security and abuse-prevention testing.
+- Additional token lifecycle policies.
+- Production TLS and deployment hardening.
 
 ### Infrastructure and Operations
+- Structured application logging.
+- Metrics and observability.
+- Health and readiness endpoints.
+- Automated container image publishing.
+- Deployment automation.
 
-- [ ] Automated PostgreSQL integration testing in CI.
-    
-- [ ] Containerized deployment.
-    
-- [ ] Structured application logging.
-    
-- [ ] Monitoring and observability.
-    
-- [ ] Production configuration hardening.
+---
+
+## Project Status
+
+The repository currently implements:
+
+- Identity registration and authentication.
+- Argon2 password hashing.
+- JWT issuance and verification.
+- Refresh-token rotation and reuse detection.
+- Token-family revocation.
+- Logout and password change.
+- PostgreSQL persistence.
+- Redis-backed login and registration rate limiting.
+- Trusted reverse-proxy client IP configuration.
+- Docker Compose deployment.
+- Nginx reverse proxy.
+- OpenAPI and Swagger UI.
+- GitHub Actions CI.
 
 ---
 
 ## About
 
-This is an ongoing Rust backend engineering project focused on building a maintainable, testable, and secure Identity and Access Management service.
+Rust IAM Service is an ongoing backend engineering project focused on building a secure, maintainable and testable Identity and Access Management service.
 
-The goal is to explore Rust's strengths in type safety, asynchronous programming, domain modeling, and systems development while applying production-oriented backend architecture and security practices.
+The project explores Rust's type safety, asynchronous programming, domain modeling and systems development while applying Clean Architecture and production-oriented security practices.
 
-**Repository:** [https://github.com/jdedios-de/rust-iam-service](https://github.com/jdedios-de/rust-iam-service)
+**Repository:** https://github.com/jdedios-de/rust-iam-service
