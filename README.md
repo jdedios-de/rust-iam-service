@@ -1,6 +1,6 @@
 # Rust IAM Service
 
-![Uploading image.png…]()
+<img width="1536" height="1024" alt="image" src="https://github.com/user-attachments/assets/ce2eec48-775b-4c8d-9b22-67bdc32f2c86" />
 
 
 A backend Identity and Access Management (IAM) REST API built with **Rust, Rocket, PostgreSQL, SQLx and Redis**, following Clean Architecture principles.
