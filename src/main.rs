@@ -6,16 +6,18 @@ use rust_iam_service::interfaces::http::build_rocket;
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("Starting IAM HTTP server...");
 
-    // 1. Load configuration
     let config = AppConfig::from_env().expect("Failed to load application configuration");
 
-    // 2. Build application dependencies
+    let client_ip_config = rust_iam_service::interfaces::http::client_ip::build_client_ip_config(
+        &config.trusted_proxy_cidrs,
+    )
+    .expect("Invalid trusted proxy configuration");
+
     let components = build_app(config)
         .await
         .expect("Failed to initialize application");
 
-    // 3. Launch Rocket
-    build_rocket(components.state, components.rate_limiter)
+    build_rocket(components.state, components.rate_limiter, client_ip_config)
         .launch()
         .await?;
 

@@ -5,6 +5,7 @@ use rocket::local::asynchronous::Client;
 use serde_json::{Value, json};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::Arc;
+use std::sync::Mutex;
 use uuid::Uuid;
 
 const TEST_REMOTE: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 8000);
@@ -35,6 +36,8 @@ use rust_iam_service::{
     interfaces::http::{app_state::AppState, build_rocket},
 };
 
+use rust_iam_service::interfaces::http::client_ip::build_client_ip_config;
+
 use rust_iam_service::application::ports::auth_rate_limiter::{
     AuthRateLimitScope, AuthRateLimiter, AuthRateLimiterError,
 };
@@ -52,9 +55,23 @@ impl AuthRateLimiter for AllowAllRateLimiter {
     }
 }
 
-#[tokio::test]
-async fn http_authentication_flow_works() {
-    // Load the isolated test configuration.
+struct RecordingRateLimiter {
+    ips: Mutex<Vec<IpAddr>>,
+}
+
+#[async_trait]
+impl AuthRateLimiter for RecordingRateLimiter {
+    async fn check(
+        &self,
+        _scope: AuthRateLimitScope,
+        client_ip: IpAddr,
+    ) -> Result<bool, AuthRateLimiterError> {
+        self.ips.lock().unwrap().push(client_ip);
+        Ok(true)
+    }
+}
+
+async fn build_test_app_state() -> AppState {
     dotenvy::from_filename(".env.test").expect("Could not load .env.test");
 
     let database_url = std::env::var("DATABASE_URL").expect("DATABASE_URL must be configured");
@@ -77,7 +94,6 @@ async fn http_authentication_flow_works() {
         .await
         .expect("Could not run test database migrations");
 
-    // Build the application state.
     let registration_transaction = PostgresRegistrationTransaction::new(pool.clone());
 
     let register_identity = Arc::new(RegisterIdentity::new(
@@ -116,7 +132,7 @@ async fn http_authentication_flow_works() {
         PostgresRefreshTokenRepository::new(pool.clone()),
         SecureRefreshTokenGenerator,
         JwtTokenIssuer::new(&jwt_secret, jwt_issuer.clone(), expiration_minutes),
-        chrono::Duration::days(30),
+        Duration::days(30),
     ));
 
     let logout_identity = Arc::new(LogoutIdentity::new(
@@ -127,21 +143,28 @@ async fn http_authentication_flow_works() {
     let change_password = Arc::new(ChangePassword::new(
         PostgresPasswordCredentialRepository::new(pool.clone()),
         Argon2PasswordHasher,
-        PostgresRefreshTokenRepository::new(pool.clone()),
+        PostgresRefreshTokenRepository::new(pool),
     ));
 
-    let state = AppState {
+    AppState {
         register_identity,
         authenticate_identity,
         refresh_identity,
         logout_identity,
         change_password,
         token_verifier,
-    };
+    }
+}
+
+#[tokio::test]
+async fn http_authentication_flow_works() {
+    let state = build_test_app_state().await;
 
     let rate_limiter: Arc<dyn AuthRateLimiter> = Arc::new(AllowAllRateLimiter);
 
-    let rocket = build_rocket(state, rate_limiter);
+    let client_ip_config = build_client_ip_config(&[]).expect("valid test client IP configuration");
+
+    let rocket = build_rocket(state, rate_limiter, client_ip_config);
 
     let client = Client::tracked(rocket)
         .await
@@ -550,5 +573,63 @@ async fn http_authentication_flow_works() {
         new_password_login_response.status(),
         Status::Ok,
         "New password should work"
+    );
+}
+
+#[tokio::test]
+async fn login_ignores_spoofed_forwarded_ip_from_untrusted_client() {
+    dotenvy::from_filename(".env.test").expect("Could not load .env.test");
+
+    // Build the recording rate limiter.
+    let limiter = Arc::new(RecordingRateLimiter {
+        ips: Mutex::new(Vec::new()),
+    });
+
+    let limiter_for_assertions = Arc::clone(&limiter);
+
+    let rate_limiter: Arc<dyn AuthRateLimiter> = limiter;
+
+    // Trust no proxies in this test.
+    let client_ip_config = build_client_ip_config(&[]).expect("valid test configuration");
+
+    // Build your Rocket application using the same AppState
+    // construction as your existing integration test.
+    let state = build_test_app_state().await;
+
+    let rocket = build_rocket(state, rate_limiter, client_ip_config);
+
+    let client = Client::tracked(rocket)
+        .await
+        .expect("Could not create Rocket test client");
+
+    let response = client
+        .post("/api/v1/auth/login")
+        .remote(TEST_REMOTE)
+        .header(ContentType::JSON)
+        .header(Header::new("X-Forwarded-For", "203.0.113.50"))
+        .body(
+            json!({
+                "email": "unknown@example.com",
+                "password": "WrongPassword123!"
+            })
+            .to_string(),
+        )
+        .dispatch()
+        .await;
+
+    // Unknown identity should be rejected.
+    assert_eq!(response.status(), Status::Unauthorized);
+
+    // Verify that the rate limiter received the socket peer IP.
+    let recorded_ips = limiter_for_assertions.ips.lock().unwrap();
+
+    assert!(
+        recorded_ips.contains(&IpAddr::V4(Ipv4Addr::LOCALHOST)),
+        "Expected the socket peer IP to be used"
+    );
+
+    assert!(
+        !recorded_ips.contains(&"203.0.113.50".parse().unwrap()),
+        "Forwarded IP from an untrusted client must be ignored"
     );
 }

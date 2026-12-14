@@ -70,7 +70,7 @@ pub async fn build_app(_config: AppConfig) -> Result<AppComponents, Box<dyn std:
     // Dummy password hash for login timing mitigation
     let dummy_password = generate_random_secret();
     let dummy_password_hash = password_hasher.hash(&dummy_password).await?;
-    drop(dummy_password); // do not keep the plaintext around
+    drop(dummy_password);
 
     // Use cases
     let register_identity = Arc::new(RegisterIdentity::new(

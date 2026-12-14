@@ -19,6 +19,8 @@ use rust_iam_service::{
     },
 };
 
+use rust_iam_service::interfaces::http::client_ip::build_client_ip_config;
+
 struct TestRateLimiter {
     requests: Mutex<HashMap<(String, IpAddr), u32>>,
 }
@@ -66,8 +68,11 @@ async fn test_register(_limit: RegistrationRateLimit) -> Status {
 fn build_test_rocket() -> Rocket<Build> {
     let rate_limiter: Arc<dyn AuthRateLimiter> = Arc::new(TestRateLimiter::new());
 
+    let client_ip_config = build_client_ip_config(&[]).expect("valid test client IP configuration");
+
     rocket::build()
         .manage(AuthRateLimiterState(rate_limiter))
+        .manage(client_ip_config)
         .register("/", rocket::catchers![too_many_requests])
         .mount("/", rocket::routes![test_login, test_register])
 }

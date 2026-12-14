@@ -4,6 +4,7 @@ pub struct AppConfig {
     pub jwt_issuer: String,
     pub jwt_expiration_minutes: i64,
     pub redis_url: String,
+    pub trusted_proxy_cidrs: Vec<String>,
 }
 
 impl AppConfig {
@@ -22,12 +23,21 @@ impl AppConfig {
             return Err("JWT_EXPIRATION_MINUTES must be positive".into());
         }
 
+        let trusted_proxy_cidrs = std::env::var("TRUSTED_PROXY_CIDRS")
+            .unwrap_or_default()
+            .split(',')
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_string)
+            .collect();
+
         Ok(Self {
             database_url,
             jwt_secret,
             jwt_issuer,
             jwt_expiration_minutes,
             redis_url,
+            trusted_proxy_cidrs,
         })
     }
 }
