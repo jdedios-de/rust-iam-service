@@ -1,0 +1,36 @@
+groups:
+  - name: rust-iam-service
+    rules:
+      - alert: IamApiHighServerErrorRate
+        expr: |
+          sum(rate(http_server_requests_total{service_name="rust-iam-service",status_code=~"5.."}[5m]))
+          /
+          clamp_min(sum(rate(http_server_requests_total{service_name="rust-iam-service"}[5m])), 0.001)
+          > 0.02
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: IAM API server error rate is above 2%
+          description: Investigate recent deployments, database connectivity, and dependency health.
+
+      - alert: IamApiHighLatency
+        expr: |
+          histogram_quantile(0.95, sum by (le) (rate(http_server_request_duration_seconds_bucket{service_name="rust-iam-service"}[5m])))
+          > 1
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: IAM API p95 latency exceeds one second
+          description: Inspect database query latency, Redis calls, and saturation.
+
+      - alert: IamAuthenticationFailureSpike
+        expr: |
+          sum(rate(iam_authentication_failures_total{service_name="rust-iam-service"}[5m])) > 5
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: Authentication failures are elevated
+          description: Check for credential stuffing, abuse, or an upstream identity outage.
