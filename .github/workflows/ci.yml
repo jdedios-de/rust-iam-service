@@ -12,10 +12,19 @@ on:
 permissions:
   contents: read
 
+env:
+  CARGO_TERM_COLOR: always
+  DATABASE_URL: postgres://iam_service_app:iam_service_password@localhost:5432/iam_service_test
+  REDIS_URL: redis://127.0.0.1:6379/
+  JWT_SECRET: ci-only-test-secret-do-not-use-in-production-123456789
+  JWT_ISSUER: rust-iam-service-ci
+  JWT_EXPIRATION_MINUTES: 15
+
 jobs:
   ci:
     name: Build, Lint and Test
     runs-on: ubuntu-latest
+    timeout-minutes: 20
 
     services:
       postgres:
@@ -33,7 +42,7 @@ jobs:
           --health-retries 5
 
       redis:
-        image: redis:7
+        image: redis:7-alpine
         ports:
           - 6379:6379
         options: >-
@@ -42,16 +51,9 @@ jobs:
           --health-timeout 5s
           --health-retries 5
 
-    env:
-      DATABASE_URL: postgres://iam_service_app:iam_service_password@localhost:5432/iam_service_test
-      REDIS_URL: redis://127.0.0.1:6379/
-      JWT_SECRET: ci-only-test-secret-do-not-use-in-production-123456789
-      JWT_ISSUER: rust-iam-service-ci
-      JWT_EXPIRATION_MINUTES: 15
-
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -60,19 +62,6 @@ jobs:
 
       - name: Cache Rust dependencies
         uses: Swatinem/rust-cache@v2
-
-      - name: Create test environment
-        run: |
-          cat > .env.test <<EOF_ENV
-          DATABASE_URL=${DATABASE_URL}
-          REDIS_URL=${REDIS_URL}
-          JWT_SECRET=${JWT_SECRET}
-          JWT_ISSUER=${JWT_ISSUER}
-          JWT_EXPIRATION_MINUTES=${JWT_EXPIRATION_MINUTES}
-          EOF_ENV
-
-      - name: Run formatting
-        run: cargo fmt
 
       - name: Check formatting
         run: cargo fmt --all -- --check
