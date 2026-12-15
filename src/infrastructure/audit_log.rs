@@ -21,9 +21,7 @@ impl AuditLogger {
         request_id: Option<&str>,
         details: serde_json::Value,
     ) -> Result<Uuid, sqlx::Error> {
-        sqlx::query_scalar(
-            "SELECT append_security_audit_event($1, $2, $3, $4, NULL, $5)",
-        )
+        sqlx::query_scalar("SELECT append_security_audit_event($1, $2, $3, $4, NULL, $5)")
         .bind(event_type)
         .bind(actor_id)
         .bind(subject_id)
