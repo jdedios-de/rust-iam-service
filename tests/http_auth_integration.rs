@@ -21,6 +21,7 @@ use rust_iam_service::{
         register_identity::RegisterIdentity,
     },
     infrastructure::{
+        audit_log::AuditLogger,
         persistence::postgres::{
             connection::create_connection_pool, identity_repository::PostgresIdentityRepository,
             password_credential_repository::PostgresPasswordCredentialRepository,
@@ -143,7 +144,7 @@ async fn build_test_app_state() -> AppState {
     let change_password = Arc::new(ChangePassword::new(
         PostgresPasswordCredentialRepository::new(pool.clone()),
         Argon2PasswordHasher,
-        PostgresRefreshTokenRepository::new(pool),
+        PostgresRefreshTokenRepository::new(pool.clone()),
     ));
 
     AppState {
@@ -153,6 +154,7 @@ async fn build_test_app_state() -> AppState {
         logout_identity,
         change_password,
         token_verifier,
+        audit_logger: Arc::new(AuditLogger::new(pool)),
     }
 }
 

@@ -20,6 +20,7 @@ use crate::application::use_cases::{
     register_identity::RegisterIdentity,
 };
 use crate::infrastructure::{
+    audit_log::AuditLogger,
     persistence::postgres::refresh_token_repository::PostgresRefreshTokenRepository,
     security::{
         argon2_password_hasher::Argon2PasswordHasher, dummy_password::generate_random_secret,
@@ -85,7 +86,7 @@ pub async fn build_app(_config: AppConfig) -> Result<AppComponents, Box<dyn std:
         dummy_password_hash,
         AuthenticationTokenDependencies {
             token_issuer: token_issuer_for_auth,
-            refresh_token_repository: PostgresRefreshTokenRepository::new(pool),
+            refresh_token_repository: PostgresRefreshTokenRepository::new(pool.clone()),
             refresh_token_generator: SecureRefreshTokenGenerator,
             refresh_token_lifetime,
         },
@@ -117,6 +118,7 @@ pub async fn build_app(_config: AppConfig) -> Result<AppComponents, Box<dyn std:
         logout_identity,
         change_password,
         token_verifier,
+        audit_logger: Arc::new(AuditLogger::new(pool)),
     };
 
     // Rate limiter

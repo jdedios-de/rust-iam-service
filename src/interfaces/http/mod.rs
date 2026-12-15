@@ -1,6 +1,7 @@
 pub mod app_state;
 pub mod client_ip;
 pub mod dto;
+pub mod observability;
 pub mod openapi;
 pub mod rate_limiting;
 pub mod routes;
@@ -24,6 +25,7 @@ pub fn build_rocket(
     client_ip_config: ClientIpConfig,
 ) -> Rocket<Build> {
     rocket::build()
+        .attach(observability::ObservabilityFairing)
         .manage(state)
         .manage(AuthRateLimiterState(rate_limiter))
         .manage(client_ip_config)

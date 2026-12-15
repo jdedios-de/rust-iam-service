@@ -7,6 +7,7 @@ use crate::application::use_cases::{
 };
 
 use crate::infrastructure::{
+    audit_log::AuditLogger,
     persistence::postgres::{
         identity_repository::PostgresIdentityRepository,
         password_credential_repository::PostgresPasswordCredentialRepository,
@@ -21,9 +22,7 @@ use crate::infrastructure::{
 
 pub type RegistrationUseCase =
     RegisterIdentity<PostgresRegistrationTransaction, Argon2PasswordHasher>;
-
 pub type TokenVerificationService = JwtTokenVerifier;
-
 pub type AuthenticationUseCase = AuthenticateIdentity<
     PostgresIdentityRepository,
     PostgresPasswordCredentialRepository,
@@ -32,17 +31,14 @@ pub type AuthenticationUseCase = AuthenticateIdentity<
     PostgresRefreshTokenRepository,
     SecureRefreshTokenGenerator,
 >;
-
 pub type RefreshUseCase = RefreshIdentity<
     PostgresIdentityRepository,
     PostgresRefreshTokenRepository,
     SecureRefreshTokenGenerator,
     JwtTokenIssuer,
 >;
-
 pub type LogoutUseCase =
     LogoutIdentity<PostgresRefreshTokenRepository, SecureRefreshTokenGenerator>;
-
 pub type ChangePasswordUseCase = ChangePassword<
     PostgresPasswordCredentialRepository,
     Argon2PasswordHasher,
@@ -56,4 +52,5 @@ pub struct AppState {
     pub logout_identity: Arc<LogoutUseCase>,
     pub token_verifier: Arc<TokenVerificationService>,
     pub change_password: Arc<ChangePasswordUseCase>,
+    pub audit_logger: Arc<AuditLogger>,
 }

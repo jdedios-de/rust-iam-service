@@ -1,10 +1,18 @@
 use rust_iam_service::bootstrap::{build_app, config::AppConfig};
-
 use rust_iam_service::interfaces::http::build_rocket;
+use tracing_subscriber::EnvFilter;
 
 #[rocket::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    println!("Starting IAM HTTP server...");
+    tracing_subscriber::fmt()
+        .json()
+        .with_env_filter(
+            EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| EnvFilter::new("info,rust_iam_service=debug")),
+        )
+        .init();
+
+    tracing::info!(service = "rust-iam-service", "starting IAM HTTP server");
 
     let config = AppConfig::from_env().expect("Failed to load application configuration");
 

@@ -1,3 +1,59 @@
+# Rust IAM Service — Observability and audit trail
+
+## Structured logs
+
+The service writes JSON logs through `tracing-subscriber`. Configure verbosity
+with `RUST_LOG`, for example:
+
+```bash
+RUST_LOG=info,rust_iam_service=debug
+```
+
+Never log passwords, authorization headers, access tokens, refresh tokens, or
+raw authentication request bodies.
+
+## Request correlation and distributed tracing
+
+The HTTP fairing accepts W3C Trace Context (`traceparent`) only when its
+version, identifiers, and flags are syntactically valid. Invalid or missing
+context is replaced with a fresh trace context. Each request also receives a
+validated or generated `x-request-id`; both values are returned in response
+headers. Request and trace IDs are correlation identifiers, not credentials.
+
+This provides trace-context ingress/egress propagation. Full distributed span
+export requires an OTLP SDK/exporter and collector deployment; those are not
+included in this change.
+
+## Tamper-evident audit storage
+
+Migration `20261214120000_create_audit_log.sql` creates an append-only
+`security_audit_log` table. Entries are SHA-256 hash chained and writers are
+serialized with an advisory transaction lock. Use the database function:
+
+```sql
+SELECT append_security_audit_event(
+  'identity.login.failed', NULL, NULL, 'request-id',
+  '192.0.2.10'::inet, '{"reason":"invalid_credentials"}'::jsonb
+);
+SELECT verify_security_audit_chain();
+```
+
+The application-side `AuditLogger` is available at
+`src/infrastructure/audit_log.rs`. Do not put credentials or token values in
+audit details. Restrict application database privileges to SELECT and function
+execution; migrations should run under a separate owner. A database owner or
+superuser can still alter the schema or disable triggers, so export audit
+records periodically to independently administered immutable/WORM storage.
+
+## Monitoring and alerting
+
+`observability/prometheus-alerts.yml` contains starter Prometheus rules for
+server error rate, p95 latency, and authentication-failure spikes. The rules
+expect corresponding metric series to be provided by an HTTP metrics exporter;
+they are templates and will not fire until that exporter is configured and the
+rules are loaded.
+
+
 # Rust IAM Service
 
 <img width="1536" height="1024" alt="image" src="https://github.com/user-attachments/assets/ce2eec48-775b-4c8d-9b22-67bdc32f2c86" />
