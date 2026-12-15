@@ -4,7 +4,7 @@ use opentelemetry_sdk::Resource;
 use opentelemetry_sdk::trace::SdkTracerProvider;
 use rust_iam_service::bootstrap::{build_app, config::AppConfig};
 use rust_iam_service::interfaces::http::build_rocket;
-use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt, EnvFilter};
+use tracing_subscriber::{EnvFilter, layer::SubscriberExt, util::SubscriberInitExt};
 
 #[rocket::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
