@@ -1,5 +1,5 @@
 use crate::interfaces::http::rate_limiting::AuthRateLimiterState;
-use rocket::{get, http::Status, serde::json::Json, State};
+use rocket::{State, get, http::Status, serde::json::Json};
 use serde::Serialize;
 use sqlx::PgPool;
 
