@@ -1,0 +1,66 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1000" viewBox="0 0 1600 1000" role="img" aria-labelledby="title desc">
+<title id="title">Rust IAM Service architecture and observability</title>
+<desc id="desc">Architecture overview showing client, Nginx, Rocket HTTP API, IAM use cases, PostgreSQL and Redis, with structured JSON logging, request correlation, trace context, tamper-evident audit storage and Prometheus alert templates.</desc>
+<defs>
+ <linearGradient id="bg" x2="0" y2="1"><stop stop-color="#07182b"/><stop offset="1" stop-color="#102b48"/></linearGradient>
+ <linearGradient id="panel" x2="1" y2="1"><stop stop-color="#123452"/><stop offset="1" stop-color="#0b2239"/></linearGradient>
+ <marker id="arrow" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#d9e8f5"/></marker>
+ <style>
+  text{font-family:Inter,Segoe UI,Arial,sans-serif;fill:#f4f8fc}
+  .sub{fill:#b8cce0}.muted{fill:#9db4ca}.h{font-size:30px;font-weight:700}.small{font-size:20px}.tiny{font-size:17px}
+  .panel{fill:url(#panel);stroke:#36739a;stroke-width:2.5}.cyan{stroke:#22c7df}.green{stroke:#79d38b}.gold{stroke:#ffbd4a}.teal{stroke:#19c6b0}.purple{stroke:#9b8cff}
+  .flow{fill:none;stroke:#d9e8f5;stroke-width:4;marker-end:url(#arrow)}
+  .cap{font-size:22px;font-weight:700}.label{font-size:25px;font-weight:700}
+ </style>
+</defs>
+<rect width="1600" height="1000" rx="26" fill="url(#bg)"/>
+<text x="800" y="70" text-anchor="middle" font-size="54" font-weight="800">Rust IAM Service</text>
+<text x="800" y="112" text-anchor="middle" font-size="25" class="sub">Secure identity workflows • Request observability • Tamper-evident audit trail</text>
+<text x="800" y="153" text-anchor="middle" font-size="19" class="muted">Rust • Rocket • PostgreSQL • Redis • SQLx</text>
+<!-- capability strip -->
+<g>
+ <rect class="panel cyan" x="55" y="190" width="355" height="130" rx="18"/>
+ <text class="cap" x="82" y="230">Structured JSON logs</text><text class="small sub" x="82" y="265">tracing-subscriber</text><text class="tiny muted" x="82" y="293">RUST_LOG filtering</text>
+ <rect class="panel green" x="435" y="190" width="355" height="130" rx="18"/>
+ <text class="cap" x="462" y="230">Request correlation</text><text class="small sub" x="462" y="265">x-request-id</text><text class="tiny muted" x="462" y="293">Validated or generated</text>
+ <rect class="panel gold" x="815" y="190" width="355" height="130" rx="18"/>
+ <text class="cap" x="842" y="230">W3C trace context</text><text class="small sub" x="842" y="265">traceparent validation</text><text class="tiny muted" x="842" y="293">Ingress / response propagation</text>
+ <rect class="panel teal" x="1195" y="190" width="350" height="130" rx="18"/>
+ <text class="cap" x="1222" y="230">Security audit trail</text><text class="small sub" x="1222" y="265">SHA-256 hash chain</text><text class="tiny muted" x="1222" y="293">Append + integrity verification</text>
+</g>
+<!-- arrows from capability strip -->
+<path d="M232 320V370H720V430" fill="none" stroke="#22c7df" stroke-width="3"/>
+<path d="M612 320V390H770V430" fill="none" stroke="#79d38b" stroke-width="3"/>
+<path d="M992 320V410H820V430" fill="none" stroke="#ffbd4a" stroke-width="3"/>
+<path d="M1370 320V385H1080V430" fill="none" stroke="#19c6b0" stroke-width="3"/>
+<!-- main request path -->
+<g>
+ <rect class="panel" x="55" y="465" width="205" height="150" rx="18"/>
+ <text class="label" x="157" y="525" text-anchor="middle">Client</text><text class="small sub" x="157" y="563" text-anchor="middle">HTTP request</text>
+ <rect class="panel" x="315" y="465" width="220" height="150" rx="18"/>
+ <text class="label" x="425" y="525" text-anchor="middle">Nginx</text><text class="small sub" x="425" y="563" text-anchor="middle">Reverse proxy</text>
+ <rect class="panel cyan" x="590" y="465" width="220" height="150" rx="18"/>
+ <text class="label" x="700" y="525" text-anchor="middle">Rocket</text><text class="small sub" x="700" y="563" text-anchor="middle">HTTP API</text>
+ <rect class="panel gold" x="865" y="420" width="380" height="240" rx="20"/>
+ <text class="label" x="1055" y="465" text-anchor="middle">IAM application</text><text class="small sub" x="1055" y="497" text-anchor="middle">Use cases</text>
+ <path d="M900 520H1210" stroke="#ffbd4a" stroke-width="2"/>
+ <text class="small" x="900" y="555">✓ Argon2 password hashing</text>
+ <text class="small" x="900" y="588">✓ JWT access tokens</text>
+ <text class="small" x="900" y="621">✓ Refresh rotation / reuse detection</text>
+ <path class="flow" d="M260 540H305"/><path class="flow" d="M535 540H580"/><path class="flow" d="M810 540H855"/>
+ <rect class="panel" x="1320" y="430" width="225" height="105" rx="16"/>
+ <text class="label" x="1432" y="475" text-anchor="middle">PostgreSQL</text><text class="tiny sub" x="1432" y="505" text-anchor="middle">Identity + audit data</text>
+ <rect class="panel" x="1320" y="565" width="225" height="105" rx="16"/>
+ <text class="label" x="1432" y="610" text-anchor="middle">Redis</text><text class="tiny sub" x="1432" y="640" text-anchor="middle">Rate-limit state</text>
+ <path class="flow" d="M1245 510H1308"/><path class="flow" d="M1245 585H1308"/>
+</g>
+<!-- monitoring -->
+<rect class="panel purple" x="300" y="715" width="1000" height="150" rx="20"/>
+<text class="label" x="340" y="760">Monitoring & alerting templates</text>
+<text class="small sub" x="340" y="800">Prometheus starter rules: server error rate • p95 latency • authentication-failure spikes</text>
+<text x="340" y="837" font-size="18" fill="#ffca67">Note: templates require a metrics exporter and loaded Prometheus rules before alerts can fire.</text>
+<path d="M1055 660V700" fill="none" stroke="#9b8cff" stroke-width="3" marker-end="url(#arrow)"/>
+<!-- footer -->
+<text x="800" y="930" text-anchor="middle" font-size="21" font-weight="700">Security visibility • Request troubleshooting • Identity lifecycle protection</text>
+<text x="800" y="965" text-anchor="middle" font-size="17" class="muted">Trace context is propagated; OTLP span export and a live metrics exporter are not included yet.</text>
+</svg>
