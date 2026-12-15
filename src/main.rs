@@ -25,7 +25,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .await
         .expect("Failed to initialize application");
 
-    build_rocket(components.state, components.rate_limiter, client_ip_config)
+    build_rocket(components.state, components.rate_limiter, client_ip_config, components.database)
         .launch()
         .await?;
 
