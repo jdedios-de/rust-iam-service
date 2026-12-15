@@ -19,6 +19,16 @@ compactor:
   compaction:
     block_retention: 48h
 
+metrics_generator:
+  processor:
+    local_blocks:
+      flush_to_storage: true
+
+overrides:
+  defaults:
+    metrics_generator:
+      processors: [local-blocks]
+
 storage:
   trace:
     backend: local
