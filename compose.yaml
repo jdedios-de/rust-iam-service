@@ -9,7 +9,8 @@ services:
     volumes:
       - ./nginx/conf.d:/etc/nginx/conf.d:ro
     depends_on:
-      - app
+      app:
+        condition: service_healthy
     networks:
       proxy_network:
         ipv4_address: 172.30.0.2
@@ -32,20 +33,12 @@ services:
       REDIS_URL: redis://redis:6379
       TRUSTED_PROXY_CIDRS: 172.30.0.2/32
     depends_on:
-      postgres:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
+      - postgres
+      - redis
     networks:
       proxy_network:
         ipv4_address: 172.30.0.3
       database_network:
-    healthcheck:
-      test: ["CMD-SHELL", "curl -fsS http://localhost:8000/health/ready || exit 1"]
-      interval: 15s
-      timeout: 5s
-      retries: 5
-      start_period: 30s
     restart: unless-stopped
 
   postgres:
@@ -57,11 +50,6 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
     volumes:
       - postgres_data:/var/lib/postgresql/data
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U iam_user -d rust_iam"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
     networks:
       - database_network
     restart: unless-stopped
@@ -72,11 +60,6 @@ services:
     command: redis-server --appendonly yes
     volumes:
       - redis_data:/data
-    healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
     networks:
       - database_network
     restart: unless-stopped
