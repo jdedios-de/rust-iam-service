@@ -1,62 +1,8 @@
-# Rust IAM Service — Observability and audit trail
-
-## Structured logs
-
-The service writes JSON logs through `tracing-subscriber`. Configure verbosity
-with `RUST_LOG`, for example:
-
-```bash
-RUST_LOG=info,rust_iam_service=debug
-```
-
-Never log passwords, authorization headers, access tokens, refresh tokens, or
-raw authentication request bodies.
-
-## Request correlation and distributed tracing
-
-The HTTP fairing accepts W3C Trace Context (`traceparent`) only when its
-version, identifiers, and flags are syntactically valid. Invalid or missing
-context is replaced with a fresh trace context. Each request also receives a
-validated or generated `x-request-id`; both values are returned in response
-headers. Request and trace IDs are correlation identifiers, not credentials.
-
-This provides trace-context ingress/egress propagation. Full distributed span
-export requires an OTLP SDK/exporter and collector deployment; those are not
-included in this change.
-
-## Tamper-evident audit storage
-
-Migration `20261214120000_create_audit_log.sql` creates an append-only
-`security_audit_log` table. Entries are SHA-256 hash chained and writers are
-serialized with an advisory transaction lock. Use the database function:
-
-```sql
-SELECT append_security_audit_event(
-  'identity.login.failed', NULL, NULL, 'request-id',
-  '192.0.2.10'::inet, '{"reason":"invalid_credentials"}'::jsonb
-);
-SELECT verify_security_audit_chain();
-```
-
-The application-side `AuditLogger` is available at
-`src/infrastructure/audit_log.rs`. Do not put credentials or token values in
-audit details. Restrict application database privileges to SELECT and function
-execution; migrations should run under a separate owner. A database owner or
-superuser can still alter the schema or disable triggers, so export audit
-records periodically to independently administered immutable/WORM storage.
-
-## Monitoring and alerting
-
-`observability/prometheus-alerts.yml` contains starter Prometheus rules for
-server error rate, p95 latency, and authentication-failure spikes. The rules
-expect corresponding metric series to be provided by an HTTP metrics exporter;
-they are templates and will not fire until that exporter is configured and the
-rules are loaded.
-
-
 # Rust IAM Service
 
-<img width="1536" height="1024" alt="image" src="https://github.com/user-attachments/assets/ce2eec48-775b-4c8d-9b22-67bdc32f2c86" />
+![Rust IAM Service architecture and observability infographic](docs/images/rust-iam-service-architecture.svg)
+
+*Architecture overview. Prometheus rules are starter templates; a metrics exporter and OTLP trace exporter are not included yet.*
 
 
 A backend Identity and Access Management (IAM) REST API built with **Rust, Rocket, PostgreSQL, SQLx and Redis**, following Clean Architecture principles.
@@ -70,6 +16,7 @@ It includes Docker Compose deployment with Nginx as a reverse proxy and GitHub A
 ## Table of Contents
 
 - [Features](#features)
+- [Observability and Audit Logging](#observability-and-audit-logging)
 - [Technology Stack](#technology-stack)
 - [Architecture](#architecture)
 - [Project Structure](#project-structure)
@@ -118,6 +65,14 @@ It includes Docker Compose deployment with Nginx as a reverse proxy and GitHub A
 - OpenAPI specification generated using Utoipa.
 - Interactive Swagger UI.
 - Versioned REST API under `/api/v1/auth`.
+
+### Observability and Audit Logging
+- Structured JSON application logs using `tracing-subscriber` and `RUST_LOG` filtering.
+- HTTP request correlation with validated or generated `x-request-id` values.
+- W3C `traceparent` validation and request/response propagation.
+- PostgreSQL security audit events protected by a SHA-256 hash chain and append-only triggers.
+- Current audit events: successful registration, successful login, and failed login.
+- Starter Prometheus alert rules for server errors, p95 latency, and authentication-failure spikes; a metrics exporter is still required.
 
 ### Deployment
 - Multi-stage Docker build.
@@ -233,6 +188,42 @@ Responsibilities include:
 `src/bootstrap/`
 
 Responsible for application initialization, configuration loading, database initialization, repositories and rate-limiter construction.
+
+---
+
+## Observability and Audit Logging
+
+### Structured application logs
+
+The service emits JSON-formatted logs through `tracing-subscriber`. Configure filtering with `RUST_LOG`, for example:
+
+```bash
+RUST_LOG=info,rust_iam_service=debug cargo run
+```
+
+Never log passwords, authorization headers, access tokens, refresh tokens, or raw authentication request bodies.
+
+### Request IDs and W3C trace context
+
+The Rocket observability fairing validates incoming `x-request-id` values (maximum 128 characters; ASCII letters, digits, hyphens, underscores, and periods) or generates a UUID. It validates the W3C `traceparent` format and replaces missing or invalid values with a fresh trace context. Both headers are returned in the HTTP response. The fairing also emits request-correlation log fields.
+
+This is trace-context propagation, not a complete distributed tracing deployment. The repository does not currently configure an OpenTelemetry SDK, OTLP exporter, or collector.
+
+### Security audit events
+
+The `AuditLogger` writes through the PostgreSQL function `append_security_audit_event`. The migration creates an append-only `security_audit_log` table, serializes writers with an advisory transaction lock, and computes a SHA-256 hash chain. To check the chain:
+
+```sql
+SELECT verify_security_audit_chain();
+```
+
+The current HTTP authentication integration records successful registration, successful login, and failed login. Refresh, logout, password changes, and refresh-token reuse are not yet covered by audit events. The current route calls do not attach the HTTP request ID to the audit rows.
+
+Do not include credentials or token values in audit details. The migration revokes direct mutation privileges from `PUBLIC` and grants append-function execution to recognized application roles when present. This is tamper-evident rather than immutable against a database owner or superuser, who can alter triggers or schema. For stronger retention guarantees, export records to independently administered immutable/WORM storage.
+
+### Prometheus alert templates
+
+`observability/prometheus-alerts.yml` includes starter rules for elevated HTTP 5xx rates, p95 request latency, and authentication-failure spikes. The expressions expect metric series from an HTTP metrics exporter. No exporter is wired into the application in this change, so the rules will not fire until metrics are produced and the rules are loaded into Prometheus.
 
 ---
 
@@ -451,6 +442,16 @@ rust-iam-service
 
     └── registration_integration.rs
 ```
+
+---
+
+Additional observability and audit files:
+
+- `src/interfaces/http/observability.rs` — request ID and W3C trace-context fairing.
+- `src/infrastructure/audit_log.rs` — application-side PostgreSQL audit writer.
+- `migrations/20261214120000_create_audit_log.sql` — audit table, triggers, append function, and integrity verifier.
+- `observability/prometheus-alerts.yml` — starter alert rules.
+- `docs/images/rust-iam-service-architecture.svg` — current architecture infographic.
 
 ---
 
@@ -691,6 +692,15 @@ The service implements several authentication security measures.
 - Client-IP-based rate-limit keys.
 - Fail-closed behavior when Redis is unavailable.
 
+### Security Audit Trail
+- PostgreSQL append-only audit table with SHA-256 hash chaining.
+- Advisory transaction lock to serialize concurrent audit writers.
+- Database trigger protections against ordinary UPDATE, DELETE, and TRUNCATE operations.
+- `verify_security_audit_chain()` integrity-check function.
+- Application-role restrictions for audit append-function execution.
+- Current event coverage: registration success, login success, and failed login.
+- Database owners and superusers can bypass database-level controls; use external immutable storage for stronger guarantees.
+
 ### Trusted Reverse Proxy
 
 The application uses `rocket_client_addr` to resolve client IP addresses.
@@ -893,6 +903,8 @@ http://127.0.0.1:8000
 
 ## Testing
 
+The HTTP observability module includes unit tests for accepting a valid W3C `traceparent` and rejecting malformed or zero identifiers. The audit migration provides a database integrity-verification function; run it against a test database after inserting audit events when validating the hash chain.
+
 The project includes domain, application, HTTP and infrastructure integration tests.
 
 ### Run Tests
@@ -971,14 +983,14 @@ Potential future improvements:
 - Identity lifecycle management.
 
 ### Security
-- Security audit logging.
-- Expanded security and abuse-prevention testing.
+- Extend audit coverage to refresh, logout, password changes, and refresh-token reuse.
+- Expand security and abuse-prevention testing, including audit-chain tamper tests.
 - Additional token lifecycle policies.
 - Production TLS and deployment hardening.
 
 ### Infrastructure and Operations
-- Structured application logging.
-- Metrics and observability.
+- Add an OpenTelemetry SDK and OTLP span exporter/collector integration.
+- Implement and expose HTTP/application metrics, then load the Prometheus alert rules.
 - Health and readiness endpoints.
 - Automated container image publishing.
 - Deployment automation.
@@ -1002,6 +1014,10 @@ The repository currently implements:
 - Nginx reverse proxy.
 - OpenAPI and Swagger UI.
 - GitHub Actions CI.
+- Structured JSON application logging and request correlation.
+- W3C trace-context validation and propagation (without OTLP span export).
+- SHA-256 hash-chained PostgreSQL audit storage for registration/login events.
+- Prometheus alert-rule templates (without a configured metrics exporter).
 
 ---
 
