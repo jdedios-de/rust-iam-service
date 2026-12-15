@@ -1,7 +1,7 @@
 use rocket::{
+    Data, Request, Response,
     fairing::{Fairing, Info, Kind},
     http::Header,
-    Data, Request, Response,
 };
 use uuid::Uuid;
 
@@ -17,39 +17,40 @@ pub struct ObservabilityFairing;
 
 impl ObservabilityFairing {
     fn context(request: &Request<'_>) -> RequestTraceContext {
-        request.local_cache(|| {
-            let request_id = request
-                .headers()
-                .get_one("x-request-id")
-                .filter(|value| {
-                    !value.is_empty()
-                        && value.len() <= 128
-                        && value
-                            .bytes()
-                            .all(|byte| byte.is_ascii_alphanumeric() || b"-_.".contains(&byte))
-                })
-                .map(str::to_owned)
-                .unwrap_or_else(|| Uuid::new_v4().to_string());
+        request
+            .local_cache(|| {
+                let request_id = request
+                    .headers()
+                    .get_one("x-request-id")
+                    .filter(|value| {
+                        !value.is_empty()
+                            && value.len() <= 128
+                            && value
+                                .bytes()
+                                .all(|byte| byte.is_ascii_alphanumeric() || b"-_.".contains(&byte))
+                    })
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| Uuid::new_v4().to_string());
 
-            let incoming = request.headers().get_one("traceparent");
-            let traceparent = incoming
-                .filter(|value| valid_traceparent(value))
-                .map(str::to_owned);
+                let incoming = request.headers().get_one("traceparent");
+                let traceparent = incoming
+                    .filter(|value| valid_traceparent(value))
+                    .map(str::to_owned);
 
-            let traceparent = traceparent.unwrap_or_else(|| {
-                let trace_id = Uuid::new_v4().simple().to_string();
-                let span_id = Uuid::new_v4().simple().to_string()[..16].to_owned();
-                format!("00-{trace_id}-{span_id}-01")
-            });
-            let trace_id = traceparent[3..35].to_owned();
+                let traceparent = traceparent.unwrap_or_else(|| {
+                    let trace_id = Uuid::new_v4().simple().to_string();
+                    let span_id = Uuid::new_v4().simple().to_string()[..16].to_owned();
+                    format!("00-{trace_id}-{span_id}-01")
+                });
+                let trace_id = traceparent[3..35].to_owned();
 
-            RequestTraceContext {
-                request_id,
-                traceparent,
-                trace_id,
-            }
-        })
-        .clone()
+                RequestTraceContext {
+                    request_id,
+                    traceparent,
+                    trace_id,
+                }
+            })
+            .clone()
     }
 }
 
