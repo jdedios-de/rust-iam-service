@@ -98,10 +98,17 @@ pub async fn register(
 
     match state.register_identity.execute(command).await {
         Ok(result) => {
-            if let Err(error) = state.audit_logger.record(
-                "identity.registered", None, Some(result.identity_id), None,
-                serde_json::json!({"outcome":"success"}),
-            ).await {
+            if let Err(error) = state
+                .audit_logger
+                .record(
+                    "identity.registered",
+                    None,
+                    Some(result.identity_id),
+                    None,
+                    serde_json::json!({"outcome": "success"}),
+                )
+                .await
+            {
                 tracing::error!(%error, "failed to persist registration audit event");
             }
             Ok(Json(RegisterResponse {
@@ -195,10 +202,17 @@ pub async fn login(
 
     match state.authenticate_identity.execute(command).await {
         Ok(result) => {
-            if let Err(error) = state.audit_logger.record(
-                "identity.login.succeeded", Some(result.identity_id), Some(result.identity_id), None,
-                serde_json::json!({"outcome":"success"}),
-            ).await {
+            if let Err(error) = state
+                .audit_logger
+                .record(
+                    "identity.login.succeeded",
+                    Some(result.identity_id),
+                    Some(result.identity_id),
+                    None,
+                    serde_json::json!({"outcome": "success"}),
+                )
+                .await
+            {
                 tracing::error!(%error, "failed to persist login audit event");
             }
             Ok(Json(LoginResponse {
@@ -211,17 +225,25 @@ pub async fn login(
         },
 
         Err(AuthenticateIdentityError::InvalidCredentials) => {
-            if let Err(error) = state.audit_logger.record(
-                "identity.login.failed", None, None, None,
-                serde_json::json!({"reason":"invalid_credentials"}),
-            ).await {
+            if let Err(error) = state
+                .audit_logger
+                .record(
+                    "identity.login.failed",
+                    None,
+                    None,
+                    None,
+                    serde_json::json!({"reason": "invalid_credentials"}),
+                )
+                .await
+            {
                 tracing::error!(%error, "failed to persist failed-login audit event");
             }
             Err((
-            Status::Unauthorized,
-            Json(ApiError {
-                error: "Invalid email or password".to_string(),
-            })))
+                Status::Unauthorized,
+                Json(ApiError {
+                    error: "Invalid email or password".to_string(),
+                }),
+            ))
         },
 
         Err(AuthenticateIdentityError::AuthenticationUnavailable) => Err((

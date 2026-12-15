@@ -95,7 +95,7 @@ CREATE TRIGGER security_audit_prepare_entry
 
 REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON security_audit_log FROM PUBLIC;
 REVOKE ALL ON FUNCTION append_security_audit_event(TEXT, UUID, UUID, TEXT, INET, JSONB) FROM PUBLIC;
-DO $
+DO $audit_grants$
 BEGIN
     IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'iam_user') THEN
         GRANT EXECUTE ON FUNCTION append_security_audit_event(TEXT, UUID, UUID, TEXT, INET, JSONB) TO iam_user;
@@ -104,7 +104,7 @@ BEGIN
         GRANT EXECUTE ON FUNCTION append_security_audit_event(TEXT, UUID, UUID, TEXT, INET, JSONB) TO iam_service_app;
     END IF;
 END;
-$;
+$audit_grants$;
 
 DROP TRIGGER IF EXISTS security_audit_no_update_delete ON security_audit_log;
 CREATE TRIGGER security_audit_no_update_delete
