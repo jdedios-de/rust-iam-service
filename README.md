@@ -1,6 +1,6 @@
 # Rust IAM Service
 
-![Rust IAM Service architecture and observability infographic](docs/images/rust-iam-service-architecture.svg)
+<img width="1536" height="1024" alt="image" src="https://github.com/user-attachments/assets/4facb958-03ca-45e6-939c-e02b4698e12e" />
 
 *Architecture overview. Prometheus rules are starter templates; a metrics exporter and OTLP trace exporter are not included yet.*
 
