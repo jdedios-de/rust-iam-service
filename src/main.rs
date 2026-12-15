@@ -1,21 +1,30 @@
+use opentelemetry::trace::TracerProvider as _;
+use opentelemetry_otlp::SpanExporter;
+use opentelemetry_sdk::trace::SdkTracerProvider;
 use rust_iam_service::bootstrap::{build_app, config::AppConfig};
 use rust_iam_service::interfaces::http::build_rocket;
-use tracing_subscriber::EnvFilter;
+use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt, EnvFilter};
 
 #[rocket::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    tracing_subscriber::fmt()
-        .json()
-        .with_env_filter(
-            EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| EnvFilter::new("info,rust_iam_service=debug")),
-        )
+    let exporter = SpanExporter::builder().with_tonic().build()?;
+    let tracer_provider = SdkTracerProvider::builder()
+        .with_batch_exporter(exporter)
+        .build();
+    let tracer = tracer_provider.tracer("rust-iam-service");
+
+    let filter = EnvFilter::try_from_default_env()
+        .unwrap_or_else(|_| EnvFilter::new("info,rust_iam_service=debug"));
+
+    tracing_subscriber::registry()
+        .with(filter)
+        .with(tracing_subscriber::fmt::layer().json())
+        .with(tracing_opentelemetry::layer().with_tracer(tracer))
         .init();
 
     tracing::info!(service = "rust-iam-service", "starting IAM HTTP server");
 
     let config = AppConfig::from_env().expect("Failed to load application configuration");
-
     let client_ip_config = rust_iam_service::interfaces::http::client_ip::build_client_ip_config(
         &config.trusted_proxy_cidrs,
     )
@@ -34,5 +43,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     .launch()
     .await?;
 
+    tracer_provider.shutdown()?;
     Ok(())
 }
