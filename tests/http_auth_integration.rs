@@ -606,9 +606,9 @@ async fn login_ignores_spoofed_forwarded_ip_from_untrusted_client() {
 
     // Build your Rocket application using the same AppState
     // construction as your existing integration test.
-    let state = build_test_app_state().await;
+    let (state, database) = build_test_app_state().await;
 
-    let rocket = build_rocket(state, rate_limiter, client_ip_config);
+    let rocket = build_rocket(state, rate_limiter, client_ip_config, database);
 
     let client = Client::tracked(rocket)
         .await
