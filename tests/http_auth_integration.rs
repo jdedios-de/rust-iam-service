@@ -155,7 +155,7 @@ async fn build_test_app_state() -> (AppState, sqlx::PgPool) {
         PostgresRefreshTokenRepository::new(pool.clone()),
     ));
 
-    AppState {
+    let state = AppState {
         register_identity,
         authenticate_identity,
         refresh_identity,
