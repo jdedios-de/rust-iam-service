@@ -13,8 +13,8 @@ struct AppMetrics {
     registry: Registry,
     requests: prometheus::IntCounterVec,
     duration: HistogramVec,
-    auth_successes: prometheus::IntCounter,
-    auth_failures: prometheus::IntCounter,
+    auth_successes: IntCounterVec,
+    auth_failures: IntCounterVec,
 }
 
 static METRICS: OnceLock<AppMetrics> = OnceLock::new();
@@ -33,13 +33,13 @@ fn metrics() -> &'static AppMetrics {
             ).buckets(vec![0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0]),
             &["service_name", "method", "route"],
         ).expect("valid HTTP duration histogram");
-        let auth_successes = prometheus::IntCounter::new(
-            "iam_authentication_successes_total",
-            "Successful authentication attempts.",
+        let auth_successes = IntCounterVec::new(
+            Opts::new("iam_authentication_successes_total", "Successful authentication attempts."),
+            &["service_name"],
         ).expect("valid authentication success counter");
-        let auth_failures = prometheus::IntCounter::new(
-            "iam_authentication_failures_total",
-            "Failed authentication attempts.",
+        let auth_failures = IntCounterVec::new(
+            Opts::new("iam_authentication_failures_total", "Failed authentication attempts."),
+            &["service_name"],
         ).expect("valid authentication failure counter");
 
         registry.register(Box::new(requests.clone())).expect("register HTTP request counter");
@@ -52,11 +52,11 @@ fn metrics() -> &'static AppMetrics {
 }
 
 pub fn record_authentication_success() {
-    metrics().auth_successes.inc();
+    metrics().auth_successes.with_label_values(&["rust-iam-service"]).inc();
 }
 
 pub fn record_authentication_failure() {
-    metrics().auth_failures.inc();
+    metrics().auth_failures.with_label_values(&["rust-iam-service"]).inc();
 }
 
 pub struct MetricsFairing;
