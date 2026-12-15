@@ -11,7 +11,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let exporter = SpanExporter::builder().with_tonic().build()?;
     let tracer_provider = SdkTracerProvider::builder()
         .with_batch_exporter(exporter)
-        .with_resource(Resource::builder().with_service_name("rust-iam-service").build())
+        .with_resource(
+            Resource::builder()
+                .with_service_name("rust-iam-service")
+                .build(),
+        )
         .build();
     let tracer = tracer_provider.tracer("rust-iam-service");
 
