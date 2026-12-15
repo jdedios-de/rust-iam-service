@@ -1,8 +1,8 @@
 pub mod app_state;
 pub mod client_ip;
 pub mod dto;
-pub mod observability;
 pub mod metrics;
+pub mod observability;
 pub mod openapi;
 pub mod rate_limiting;
 pub mod routes;
