@@ -115,7 +115,7 @@ pub async fn register(
                 identity_id: result.identity_id,
                 message: "Identity registered successfully".to_string(),
             }))
-        },
+        }
 
         Err(RegisterIdentityError::InvalidEmail) => Err((
             Status::BadRequest,
@@ -222,7 +222,7 @@ pub async fn login(
                 refresh_token: result.refresh_token,
                 token_type: "Bearer".to_string(),
             }))
-        },
+        }
 
         Err(AuthenticateIdentityError::InvalidCredentials) => {
             if let Err(error) = state
@@ -244,7 +244,7 @@ pub async fn login(
                     error: "Invalid email or password".to_string(),
                 }),
             ))
-        },
+        }
 
         Err(AuthenticateIdentityError::AuthenticationUnavailable) => Err((
             Status::InternalServerError,
