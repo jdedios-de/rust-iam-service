@@ -67,6 +67,8 @@ It includes Docker Compose deployment with Nginx as a reverse proxy and GitHub A
 - Versioned REST API under `/api/v1/auth`.
 
 ### Observability and Audit Logging
+- Liveness endpoint: `GET /health/live` (process-only check).
+- Readiness endpoint: `GET /health/ready` (PostgreSQL and Redis dependency checks; returns 503 when unavailable).
 - Structured JSON application logs using `tracing-subscriber` and `RUST_LOG` filtering.
 - HTTP request correlation with validated or generated `x-request-id` values.
 - W3C `traceparent` validation and request/response propagation.
@@ -735,7 +737,7 @@ The Compose deployment contains four services:
 | Service | Purpose |
 |---|---|
 | nginx | HTTP reverse proxy |
-| app | Rust IAM API |
+| app | Rust IAM API with liveness/readiness probes |
 | postgres | PostgreSQL database |
 | redis | Rate-limit storage |
 

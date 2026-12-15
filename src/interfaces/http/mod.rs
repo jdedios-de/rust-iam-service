@@ -17,19 +17,25 @@ use crate::interfaces::http::rate_limiting::{AuthRateLimiterState, too_many_requ
 
 use app_state::AppState;
 use openapi::ApiDoc;
-use routes::auth::{change_password, login, logout, refresh, register, verify_token};
+use routes::{
+    auth::{change_password, login, logout, refresh, register, verify_token},
+    health::{live, ready},
+};
 
 pub fn build_rocket(
     state: AppState,
     rate_limiter: Arc<dyn AuthRateLimiter>,
     client_ip_config: ClientIpConfig,
+    database: sqlx::PgPool,
 ) -> Rocket<Build> {
     rocket::build()
         .attach(observability::ObservabilityFairing)
         .manage(state)
+        .manage(database)
         .manage(AuthRateLimiterState(rate_limiter))
         .manage(client_ip_config)
         .register("/", rocket::catchers![too_many_requests])
+        .mount("/", rocket::routes![live, ready])
         .mount(
             "/api/v1/auth",
             rocket::routes![

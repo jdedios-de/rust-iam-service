@@ -53,6 +53,10 @@ impl AuthRateLimiter for TestRateLimiter {
 
         Ok(*count <= 5)
     }
+
+    async fn health_check(&self) -> Result<(), AuthRateLimiterError> {
+        Ok(())
+    }
 }
 
 #[rocket::post("/login")]

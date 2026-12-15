@@ -9,7 +9,8 @@ services:
     volumes:
       - ./nginx/conf.d:/etc/nginx/conf.d:ro
     depends_on:
-      - app
+      app:
+        condition: service_healthy
     networks:
       proxy_network:
         ipv4_address: 172.30.0.2

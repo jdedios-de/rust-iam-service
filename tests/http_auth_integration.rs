@@ -54,6 +54,10 @@ impl AuthRateLimiter for AllowAllRateLimiter {
     ) -> Result<bool, AuthRateLimiterError> {
         Ok(true)
     }
+
+    async fn health_check(&self) -> Result<(), AuthRateLimiterError> {
+        Ok(())
+    }
 }
 
 struct RecordingRateLimiter {
@@ -70,9 +74,13 @@ impl AuthRateLimiter for RecordingRateLimiter {
         self.ips.lock().unwrap().push(client_ip);
         Ok(true)
     }
+
+    async fn health_check(&self) -> Result<(), AuthRateLimiterError> {
+        Ok(())
+    }
 }
 
-async fn build_test_app_state() -> AppState {
+async fn build_test_app_state() -> (AppState, sqlx::PgPool) {
     dotenvy::from_filename(".env.test").expect("Could not load .env.test");
 
     let database_url = std::env::var("DATABASE_URL").expect("DATABASE_URL must be configured");
@@ -147,26 +155,28 @@ async fn build_test_app_state() -> AppState {
         PostgresRefreshTokenRepository::new(pool.clone()),
     ));
 
-    AppState {
+    let state = AppState {
         register_identity,
         authenticate_identity,
         refresh_identity,
         logout_identity,
         change_password,
         token_verifier,
-        audit_logger: Arc::new(AuditLogger::new(pool)),
-    }
+        audit_logger: Arc::new(AuditLogger::new(pool.clone())),
+    };
+
+    (state, pool)
 }
 
 #[tokio::test]
 async fn http_authentication_flow_works() {
-    let state = build_test_app_state().await;
+    let (state, database) = build_test_app_state().await;
 
     let rate_limiter: Arc<dyn AuthRateLimiter> = Arc::new(AllowAllRateLimiter);
 
     let client_ip_config = build_client_ip_config(&[]).expect("valid test client IP configuration");
 
-    let rocket = build_rocket(state, rate_limiter, client_ip_config);
+    let rocket = build_rocket(state, rate_limiter, client_ip_config, database);
 
     let client = Client::tracked(rocket)
         .await
@@ -596,9 +606,9 @@ async fn login_ignores_spoofed_forwarded_ip_from_untrusted_client() {
 
     // Build your Rocket application using the same AppState
     // construction as your existing integration test.
-    let state = build_test_app_state().await;
+    let (state, database) = build_test_app_state().await;
 
-    let rocket = build_rocket(state, rate_limiter, client_ip_config);
+    let rocket = build_rocket(state, rate_limiter, client_ip_config, database);
 
     let client = Client::tracked(rocket)
         .await

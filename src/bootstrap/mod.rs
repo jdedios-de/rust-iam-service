@@ -33,6 +33,7 @@ use crate::interfaces::http::app_state::AppState;
 pub struct AppComponents {
     pub state: AppState,
     pub rate_limiter: Arc<dyn AuthRateLimiter>,
+    pub database: sqlx::PgPool,
 }
 
 pub async fn build_app(_config: AppConfig) -> Result<AppComponents, Box<dyn std::error::Error>> {
@@ -111,6 +112,7 @@ pub async fn build_app(_config: AppConfig) -> Result<AppComponents, Box<dyn std:
         repositories.refresh_tokens,
     ));
 
+    let database = pool.clone();
     let state = AppState {
         register_identity,
         authenticate_identity,
@@ -127,5 +129,6 @@ pub async fn build_app(_config: AppConfig) -> Result<AppComponents, Box<dyn std:
     Ok(AppComponents {
         state,
         rate_limiter,
+        database,
     })
 }
