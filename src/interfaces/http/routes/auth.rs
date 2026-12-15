@@ -35,8 +35,8 @@ use crate::application::use_cases::register_identity::{
 
 use crate::interfaces::http::{
     app_state::AppState,
-    metrics,
     dto::requests::{RegisterRequest, RegisterResponse},
+    metrics,
 };
 
 #[derive(Debug, Serialize, ToSchema)]
