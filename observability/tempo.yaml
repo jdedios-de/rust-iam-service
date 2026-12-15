@@ -20,6 +20,8 @@ compactor:
     block_retention: 48h
 
 metrics_generator:
+  storage:
+    path: /var/tempo/generator/wal
   processor:
     local_blocks:
       flush_to_storage: true
