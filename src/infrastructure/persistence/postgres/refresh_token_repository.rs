@@ -285,7 +285,15 @@ impl RefreshTokenRepository for PostgresRefreshTokenRepository {
         &self,
         token_hash: &[u8],
     ) -> Result<Option<RefreshToken>, RefreshTokenRepositoryError> {
-        let row = sqlx::query(
+        let span = info_span!(
+            "postgres.query",
+            db_system_name = "postgresql",
+            db_operation_name = "SELECT",
+            db_collection_name = "refresh_tokens",
+            db_query_summary = "SELECT refresh_tokens by token_hash",
+            outcome = tracing::field::Empty
+        );
+        let query_result = sqlx::query(
             r#"
             SELECT
                 id,
@@ -302,13 +310,26 @@ impl RefreshTokenRepository for PostgresRefreshTokenRepository {
         )
         .bind(token_hash)
         .fetch_optional(&self.pool)
-        .await
-        .map_err(|_| RefreshTokenRepositoryError::Persistence)?;
+        .instrument(span.clone())
+        .await;
+        span.record(
+            "outcome",
+            if query_result.is_ok() { "success" } else { "error" },
+        );
+        let row = query_result.map_err(|_| RefreshTokenRepositoryError::Persistence)?;
 
         row.map(map_row).transpose()
     }
 
     async fn revoke(&self, token_id: &uuid::Uuid) -> Result<(), RefreshTokenRepositoryError> {
+        let span = info_span!(
+            "postgres.query",
+            db_system_name = "postgresql",
+            db_operation_name = "UPDATE",
+            db_collection_name = "refresh_tokens",
+            db_query_summary = "UPDATE refresh_tokens revoke token",
+            outcome = tracing::field::Empty
+        );
         let result = sqlx::query(
             r#"
             UPDATE refresh_tokens
@@ -319,8 +340,13 @@ impl RefreshTokenRepository for PostgresRefreshTokenRepository {
         )
         .bind(token_id)
         .execute(&self.pool)
-        .await
-        .map_err(|_| RefreshTokenRepositoryError::Persistence)?;
+        .instrument(span.clone())
+        .await;
+        span.record(
+            "outcome",
+            if result.is_ok() { "success" } else { "error" },
+        );
+        let result = result.map_err(|_| RefreshTokenRepositoryError::Persistence)?;
 
         if result.rows_affected() == 0 {
             return Err(RefreshTokenRepositoryError::NotFound);
