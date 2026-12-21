@@ -1,5 +1,6 @@
 use async_trait::async_trait;
 use sqlx::PgPool;
+use tracing::{Instrument, info_span};
 
 use crate::application::ports::registration_transaction::{
     RegistrationTransaction, RegistrationTransactionError,
@@ -39,6 +40,14 @@ impl RegistrationTransaction for PostgresRegistrationTransaction {
             .await
             .map_err(|_| RegistrationTransactionError::TransactionFailed)?;
 
+        let identity_span = info_span!(
+            "postgres.query",
+            db_system_name = "postgresql",
+            db_operation_name = "INSERT",
+            db_collection_name = "identities",
+            db_query_summary = "INSERT identities",
+            outcome = tracing::field::Empty
+        );
         let insert_identity = sqlx::query(
             r#"
             INSERT INTO identities (
@@ -59,7 +68,12 @@ impl RegistrationTransaction for PostgresRegistrationTransaction {
         .bind(identity.created_at())
         .bind(identity.updated_at())
         .execute(&mut *tx)
+        .instrument(identity_span.clone())
         .await;
+        identity_span.record(
+            "outcome",
+            if insert_identity.is_ok() { "success" } else { "error" },
+        );
 
         if let Err(error) = insert_identity {
             if error
@@ -74,6 +88,14 @@ impl RegistrationTransaction for PostgresRegistrationTransaction {
             return Err(RegistrationTransactionError::TransactionFailed);
         }
 
+        let credential_span = info_span!(
+            "postgres.query",
+            db_system_name = "postgresql",
+            db_operation_name = "INSERT",
+            db_collection_name = "password_credentials",
+            db_query_summary = "INSERT password_credentials",
+            outcome = tracing::field::Empty
+        );
         let insert_credential = sqlx::query(
             r#"
             INSERT INTO password_credentials (
@@ -92,7 +114,12 @@ impl RegistrationTransaction for PostgresRegistrationTransaction {
         .bind(credential.created_at())
         .bind(credential.updated_at())
         .execute(&mut *tx)
+        .instrument(credential_span.clone())
         .await;
+        credential_span.record(
+            "outcome",
+            if insert_credential.is_ok() { "success" } else { "error" },
+        );
 
         if let Err(error) = insert_credential {
             if error
