@@ -150,9 +150,7 @@ impl Fairing for ObservabilityFairing {
             .span_context()
             .is_valid()
         {
-            if let Err(error) = span.set_parent(context.otel_context) {
-                tracing::warn!(%error, "failed to apply incoming OpenTelemetry trace context");
-            }
+            span.set_parent(context.otel_context);
         }
 
         let mut injector = HeaderInjector::default();
