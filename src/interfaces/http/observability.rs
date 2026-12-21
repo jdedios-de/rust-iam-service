@@ -233,9 +233,7 @@ mod tests {
     fn injects_trace_context_from_an_extracted_context() {
         let propagator = TraceContextPropagator::new();
         let extractor = HeaderExtractor {
-            traceparent: Some(
-                "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01".to_owned(),
-            ),
+            traceparent: Some("00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01".to_owned()),
             tracestate: Some("vendor=value".to_owned()),
         };
         let context = propagator.extract(&extractor);

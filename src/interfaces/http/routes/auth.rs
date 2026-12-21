@@ -260,7 +260,6 @@ pub async fn login(
                 }),
             )),
         }
-
     }
     .instrument(trace_span.span)
     .await
