@@ -1,5 +1,6 @@
 use chrono::{Duration, Utc};
 use thiserror::Error;
+use tracing::{Instrument, info_span};
 use uuid::Uuid;
 
 use crate::application::ports::{
@@ -106,6 +107,7 @@ where
         let identity = self
             .identity_repository
             .find_by_email(&email)
+            .instrument(info_span!("identity.lookup"))
             .await
             .map_err(map_identity_error)?;
 
@@ -113,6 +115,7 @@ where
             Some(identity) => self
                 .credential_repository
                 .find_by_identity_id(&identity.id())
+                .instrument(info_span!("credential.lookup"))
                 .await
                 .map_err(map_credential_error)?,
             None => None,
@@ -129,6 +132,7 @@ where
         let password_matches = self
             .password_hasher
             .verify(&command.password, password_hash)
+            .instrument(info_span!("password.verify"))
             .await
             .map_err(map_password_error)?;
 
@@ -144,14 +148,12 @@ where
         let identity_id = identity.id().as_uuid();
         let user_id = identity.user_id().as_uuid();
 
-        let access_token = self
-            .token_issuer
-            .issue(identity_id, user_id)
+        let access_token = info_span!("access_token.generate")
+            .in_scope(|| self.token_issuer.issue(identity_id, user_id))
             .map_err(map_token_error)?;
 
-        let generated = self
-            .refresh_token_generator
-            .generate()
+        let generated = info_span!("refresh_token.generate")
+            .in_scope(|| self.refresh_token_generator.generate())
             .map_err(map_refresh_generation_error)?;
 
         let family_id = Uuid::new_v4();
@@ -168,6 +170,7 @@ where
 
         self.refresh_token_repository
             .save(&refresh_token)
+            .instrument(info_span!("refresh_token.save"))
             .await
             .map_err(map_refresh_repository_error)?;
 
