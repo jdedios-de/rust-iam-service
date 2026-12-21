@@ -314,7 +314,11 @@ impl RefreshTokenRepository for PostgresRefreshTokenRepository {
         .await;
         span.record(
             "outcome",
-            if query_result.is_ok() { "success" } else { "error" },
+            if query_result.is_ok() {
+                "success"
+            } else {
+                "error"
+            },
         );
         let row = query_result.map_err(|_| RefreshTokenRepositoryError::Persistence)?;
 
@@ -342,10 +346,7 @@ impl RefreshTokenRepository for PostgresRefreshTokenRepository {
         .execute(&self.pool)
         .instrument(span.clone())
         .await;
-        span.record(
-            "outcome",
-            if result.is_ok() { "success" } else { "error" },
-        );
+        span.record("outcome", if result.is_ok() { "success" } else { "error" });
         let result = result.map_err(|_| RefreshTokenRepositoryError::Persistence)?;
 
         if result.rows_affected() == 0 {

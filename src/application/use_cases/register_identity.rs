@@ -94,7 +94,11 @@ where
             .await;
         hash_span.record(
             "outcome",
-            if hash_result.is_ok() { "success" } else { "error" },
+            if hash_result.is_ok() {
+                "success"
+            } else {
+                "error"
+            },
         );
         let password_hash = hash_result.map_err(map_password_error)?;
 

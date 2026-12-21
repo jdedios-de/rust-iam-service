@@ -102,7 +102,11 @@ where
             .await;
         lookup_span.record(
             "outcome",
-            if lookup_result.is_ok() { "success" } else { "error" },
+            if lookup_result.is_ok() {
+                "success"
+            } else {
+                "error"
+            },
         );
         let old_token = lookup_result
             .map_err(map_refresh_repository_error)?
@@ -120,7 +124,11 @@ where
             .await;
         identity_span.record(
             "outcome",
-            if identity_result.is_ok() { "success" } else { "error" },
+            if identity_result.is_ok() {
+                "success"
+            } else {
+                "error"
+            },
         );
         let identity = identity_result
             .map_err(map_identity_error)?
@@ -134,7 +142,11 @@ where
         let generate_result = generate_span.in_scope(|| self.refresh_token_generator.generate());
         generate_span.record(
             "outcome",
-            if generate_result.is_ok() { "success" } else { "error" },
+            if generate_result.is_ok() {
+                "success"
+            } else {
+                "error"
+            },
         );
         let generated = generate_result.map_err(map_generation_error)?;
 
@@ -155,7 +167,11 @@ where
         let access_result = access_span.in_scope(|| self.token_issuer.issue(identity_id, user_id));
         access_span.record(
             "outcome",
-            if access_result.is_ok() { "success" } else { "error" },
+            if access_result.is_ok() {
+                "success"
+            } else {
+                "error"
+            },
         );
         let access_token = access_result.map_err(map_token_error)?;
 
@@ -169,7 +185,9 @@ where
         let rotate_outcome = match &rotate_result {
             Ok(_) => "success",
             Err(RefreshTokenRepositoryError::TokenReuseDetected) => "token_reuse_detected",
-            Err(RefreshTokenRepositoryError::InvalidToken | RefreshTokenRepositoryError::NotFound) => "invalid_token",
+            Err(
+                RefreshTokenRepositoryError::InvalidToken | RefreshTokenRepositoryError::NotFound,
+            ) => "invalid_token",
             Err(_) => "error",
         };
         rotate_span.record("outcome", rotate_outcome);

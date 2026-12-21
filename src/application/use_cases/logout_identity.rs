@@ -37,11 +37,21 @@ where
     pub async fn execute(&self, command: LogoutIdentityCommand) -> Result<(), LogoutIdentityError> {
         let span = info_span!("logout_identity", outcome = tracing::field::Empty);
         let result = self.execute_inner(command).instrument(span.clone()).await;
-        span.record("outcome", if result.is_ok() { "success" } else { "unavailable" });
+        span.record(
+            "outcome",
+            if result.is_ok() {
+                "success"
+            } else {
+                "unavailable"
+            },
+        );
         result
     }
 
-    async fn execute_inner(&self, command: LogoutIdentityCommand) -> Result<(), LogoutIdentityError> {
+    async fn execute_inner(
+        &self,
+        command: LogoutIdentityCommand,
+    ) -> Result<(), LogoutIdentityError> {
         let token_hash = self.refresh_token_generator.hash(&command.refresh_token);
 
         let lookup_span = info_span!("refresh_token.lookup", outcome = tracing::field::Empty);
@@ -52,7 +62,11 @@ where
             .await;
         lookup_span.record(
             "outcome",
-            if lookup_result.is_ok() { "success" } else { "error" },
+            if lookup_result.is_ok() {
+                "success"
+            } else {
+                "error"
+            },
         );
         let Some(token) = lookup_result.map_err(map_repository_error)? else {
             // Unknown tokens are treated as successfully logged out.
@@ -71,7 +85,11 @@ where
             .await;
         revoke_span.record(
             "outcome",
-            if revoke_result.is_ok() { "success" } else { "error" },
+            if revoke_result.is_ok() {
+                "success"
+            } else {
+                "error"
+            },
         );
         revoke_result.map_err(map_repository_error)?;
 

@@ -95,61 +95,61 @@ pub async fn register(
     request: Json<RegisterRequest>,
 ) -> Result<Json<RegisterResponse>, (Status, Json<ApiError>)> {
     async move {
-    let command = RegisterIdentityCommand {
-        user_id: request.user_id,
-        email: request.email.clone(),
-        password: request.password.clone(),
-    };
+        let command = RegisterIdentityCommand {
+            user_id: request.user_id,
+            email: request.email.clone(),
+            password: request.password.clone(),
+        };
 
-    match state.register_identity.execute(command).await {
-        Ok(result) => {
-            if let Err(error) = state
-                .audit_logger
-                .record(
-                    "identity.registered",
-                    None,
-                    Some(result.identity_id),
-                    None,
-                    serde_json::json!({"outcome": "success"}),
-                )
-                .await
-            {
-                tracing::error!(%error, "failed to persist registration audit event");
+        match state.register_identity.execute(command).await {
+            Ok(result) => {
+                if let Err(error) = state
+                    .audit_logger
+                    .record(
+                        "identity.registered",
+                        None,
+                        Some(result.identity_id),
+                        None,
+                        serde_json::json!({"outcome": "success"}),
+                    )
+                    .await
+                {
+                    tracing::error!(%error, "failed to persist registration audit event");
+                }
+                Ok(Json(RegisterResponse {
+                    identity_id: result.identity_id,
+                    message: "Identity registered successfully".to_string(),
+                }))
             }
-            Ok(Json(RegisterResponse {
-                identity_id: result.identity_id,
-                message: "Identity registered successfully".to_string(),
-            }))
+
+            Err(RegisterIdentityError::InvalidEmail) => Err((
+                Status::BadRequest,
+                Json(ApiError {
+                    error: "Invalid email address".to_string(),
+                }),
+            )),
+
+            Err(RegisterIdentityError::InvalidPassword) => Err((
+                Status::BadRequest,
+                Json(ApiError {
+                    error: "Password must contain at least 12 characters".to_string(),
+                }),
+            )),
+
+            Err(RegisterIdentityError::IdentityAlreadyExists) => Err((
+                Status::Conflict,
+                Json(ApiError {
+                    error: "Identity already exists".to_string(),
+                }),
+            )),
+
+            Err(RegisterIdentityError::RegistrationFailed) => Err((
+                Status::InternalServerError,
+                Json(ApiError {
+                    error: "Registration failed".to_string(),
+                }),
+            )),
         }
-
-        Err(RegisterIdentityError::InvalidEmail) => Err((
-            Status::BadRequest,
-            Json(ApiError {
-                error: "Invalid email address".to_string(),
-            }),
-        )),
-
-        Err(RegisterIdentityError::InvalidPassword) => Err((
-            Status::BadRequest,
-            Json(ApiError {
-                error: "Password must contain at least 12 characters".to_string(),
-            }),
-        )),
-
-        Err(RegisterIdentityError::IdentityAlreadyExists) => Err((
-            Status::Conflict,
-            Json(ApiError {
-                error: "Identity already exists".to_string(),
-            }),
-        )),
-
-        Err(RegisterIdentityError::RegistrationFailed) => Err((
-            Status::InternalServerError,
-            Json(ApiError {
-                error: "Registration failed".to_string(),
-            }),
-        )),
-    }
     }
     .instrument(trace_span.span)
     .await
@@ -386,40 +386,40 @@ pub async fn refresh(
     request: Json<RefreshTokenRequest>,
 ) -> Result<Json<RefreshTokenResponse>, (Status, Json<ApiError>)> {
     async move {
-    let command = RefreshIdentityCommand {
-        refresh_token: request.refresh_token.clone(),
-    };
+        let command = RefreshIdentityCommand {
+            refresh_token: request.refresh_token.clone(),
+        };
 
-    match state.refresh_identity.execute(command).await {
-        Ok(result) => Ok(Json(RefreshTokenResponse {
-            identity_id: result.identity_id,
-            user_id: result.user_id,
-            access_token: result.access_token,
-            refresh_token: result.refresh_token,
-            token_type: "Bearer".to_string(),
-        })),
+        match state.refresh_identity.execute(command).await {
+            Ok(result) => Ok(Json(RefreshTokenResponse {
+                identity_id: result.identity_id,
+                user_id: result.user_id,
+                access_token: result.access_token,
+                refresh_token: result.refresh_token,
+                token_type: "Bearer".to_string(),
+            })),
 
-        Err(RefreshIdentityError::InvalidRefreshToken) => Err((
-            Status::Unauthorized,
-            Json(ApiError {
-                error: "Invalid or expired refresh token".to_string(),
-            }),
-        )),
+            Err(RefreshIdentityError::InvalidRefreshToken) => Err((
+                Status::Unauthorized,
+                Json(ApiError {
+                    error: "Invalid or expired refresh token".to_string(),
+                }),
+            )),
 
-        Err(RefreshIdentityError::TokenReuseDetected) => Err((
-            Status::Unauthorized,
-            Json(ApiError {
-                error: "Refresh token reuse detected. Please authenticate again".to_string(),
-            }),
-        )),
+            Err(RefreshIdentityError::TokenReuseDetected) => Err((
+                Status::Unauthorized,
+                Json(ApiError {
+                    error: "Refresh token reuse detected. Please authenticate again".to_string(),
+                }),
+            )),
 
-        Err(RefreshIdentityError::AuthenticationUnavailable) => Err((
-            Status::InternalServerError,
-            Json(ApiError {
-                error: "Authentication service unavailable".to_string(),
-            }),
-        )),
-    }
+            Err(RefreshIdentityError::AuthenticationUnavailable) => Err((
+                Status::InternalServerError,
+                Json(ApiError {
+                    error: "Authentication service unavailable".to_string(),
+                }),
+            )),
+        }
     }
     .instrument(trace_span.span)
     .await
@@ -447,19 +447,19 @@ pub async fn logout(
     request: Json<RefreshTokenRequest>,
 ) -> Result<Status, (Status, Json<ApiError>)> {
     async move {
-    let command = LogoutIdentityCommand {
-        refresh_token: request.refresh_token.clone(),
-    };
+        let command = LogoutIdentityCommand {
+            refresh_token: request.refresh_token.clone(),
+        };
 
-    match state.logout_identity.execute(command).await {
-        Ok(()) => Ok(Status::NoContent),
-        Err(LogoutIdentityError::ServiceUnavailable) => Err((
-            Status::InternalServerError,
-            Json(ApiError {
-                error: "Logout service unavailable".to_string(),
-            }),
-        )),
-    }
+        match state.logout_identity.execute(command).await {
+            Ok(()) => Ok(Status::NoContent),
+            Err(LogoutIdentityError::ServiceUnavailable) => Err((
+                Status::InternalServerError,
+                Json(ApiError {
+                    error: "Logout service unavailable".to_string(),
+                }),
+            )),
+        }
     }
     .instrument(trace_span.span)
     .await

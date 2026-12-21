@@ -72,7 +72,11 @@ impl RegistrationTransaction for PostgresRegistrationTransaction {
         .await;
         identity_span.record(
             "outcome",
-            if insert_identity.is_ok() { "success" } else { "error" },
+            if insert_identity.is_ok() {
+                "success"
+            } else {
+                "error"
+            },
         );
 
         if let Err(error) = insert_identity {
@@ -118,7 +122,11 @@ impl RegistrationTransaction for PostgresRegistrationTransaction {
         .await;
         credential_span.record(
             "outcome",
-            if insert_credential.is_ok() { "success" } else { "error" },
+            if insert_credential.is_ok() {
+                "success"
+            } else {
+                "error"
+            },
         );
 
         if let Err(error) = insert_credential {
