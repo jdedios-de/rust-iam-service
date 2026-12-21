@@ -1,5 +1,6 @@
 use async_trait::async_trait;
 use sqlx::{PgPool, Row};
+use tracing::{Instrument, info_span};
 
 use crate::application::ports::refresh_token_repository::{
     RefreshTokenRepository, RefreshTokenRepositoryError,
@@ -83,7 +84,16 @@ fn map_write_error(error: sqlx::Error) -> RefreshTokenRepositoryError {
 #[async_trait]
 impl RefreshTokenRepository for PostgresRefreshTokenRepository {
     async fn save(&self, token: &RefreshToken) -> Result<(), RefreshTokenRepositoryError> {
-        sqlx::query(
+        let span = info_span!(
+            "postgres.query",
+            db_system_name = "postgresql",
+            db_operation_name = "INSERT",
+            db_collection_name = "refresh_tokens",
+            db_query_summary = "INSERT refresh_tokens",
+            outcome = tracing::field::Empty
+        );
+
+        let query_result = sqlx::query(
             r#"
             INSERT INTO refresh_tokens (
                 id,
@@ -107,8 +117,19 @@ impl RefreshTokenRepository for PostgresRefreshTokenRepository {
         .bind(token.revoked_at())
         .bind(token.replaced_by_token_id())
         .execute(&self.pool)
-        .await
-        .map_err(map_write_error)?;
+        .instrument(span.clone())
+        .await;
+
+        span.record(
+            "outcome",
+            if query_result.is_ok() {
+                "success"
+            } else {
+                "error"
+            },
+        );
+
+        query_result.map_err(map_write_error)?;
 
         Ok(())
     }

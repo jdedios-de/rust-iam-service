@@ -1,5 +1,6 @@
 use async_trait::async_trait;
 use sqlx::{PgPool, Row};
+use tracing::{Instrument, info_span};
 
 use crate::application::ports::password_credential_repository::{
     PasswordCredentialRepository, PasswordCredentialRepositoryError,
@@ -59,7 +60,16 @@ impl PasswordCredentialRepository for PostgresPasswordCredentialRepository {
         &self,
         identity_id: &IdentityId,
     ) -> Result<Option<PasswordCredential>, PasswordCredentialRepositoryError> {
-        let row = sqlx::query(
+        let span = info_span!(
+            "postgres.query",
+            db_system_name = "postgresql",
+            db_operation_name = "SELECT",
+            db_collection_name = "password_credentials",
+            db_query_summary = "SELECT password_credentials by identity_id",
+            outcome = tracing::field::Empty
+        );
+
+        let query_result = sqlx::query(
             r#"
             SELECT id, identity_id, password_hash, created_at, updated_at
             FROM password_credentials
@@ -68,8 +78,19 @@ impl PasswordCredentialRepository for PostgresPasswordCredentialRepository {
         )
         .bind(identity_id.as_uuid())
         .fetch_optional(&self.pool)
-        .await
-        .map_err(|_| PasswordCredentialRepositoryError::Persistence)?;
+        .instrument(span.clone())
+        .await;
+
+        span.record(
+            "outcome",
+            if query_result.is_ok() {
+                "success"
+            } else {
+                "error"
+            },
+        );
+
+        let row = query_result.map_err(|_| PasswordCredentialRepositoryError::Persistence)?;
 
         match row {
             Some(row) => {
