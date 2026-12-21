@@ -119,6 +119,8 @@ services:
       POSTGRES_DB: rust_iam
       POSTGRES_USER: iam_user
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    ports:
+      - "127.0.0.1:5433:5432"
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U iam_user -d rust_iam"]
       interval: 10s
@@ -129,6 +131,7 @@ services:
       - postgres_data:/var/lib/postgresql/data
     networks:
       - database_network
+      - postgres_host_network
     restart: unless-stopped
 
   redis:
@@ -158,6 +161,8 @@ networks:
     driver: bridge
     internal: true
   telemetry_network:
+    driver: bridge
+  postgres_host_network:
     driver: bridge
 
 volumes:

@@ -1,13 +1,15 @@
-use opentelemetry::trace::TracerProvider as _;
+use opentelemetry::{global, trace::TracerProvider as _};
 use opentelemetry_otlp::SpanExporter;
-use opentelemetry_sdk::Resource;
 use opentelemetry_sdk::trace::SdkTracerProvider;
+use opentelemetry_sdk::{Resource, propagation::TraceContextPropagator};
 use rust_iam_service::bootstrap::{build_app, config::AppConfig};
 use rust_iam_service::interfaces::http::build_rocket;
 use tracing_subscriber::{EnvFilter, layer::SubscriberExt, util::SubscriberInitExt};
 
 #[rocket::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    global::set_text_map_propagator(TraceContextPropagator::new());
+
     let exporter = SpanExporter::builder().with_tonic().build()?;
     let tracer_provider = SdkTracerProvider::builder()
         .with_batch_exporter(exporter)

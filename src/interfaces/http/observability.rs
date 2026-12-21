@@ -1,16 +1,53 @@
+use std::collections::HashMap;
+
+use opentelemetry::{
+    Context,
+    propagation::{Extractor, Injector},
+    trace::TraceContextExt,
+};
 use rocket::{
     Data, Request, Response,
     fairing::{Fairing, Info, Kind},
     http::Header,
 };
+use tracing_opentelemetry::OpenTelemetrySpanExt;
 use uuid::Uuid;
 
-/// Validated W3C Trace Context attached to one inbound HTTP request.
 #[derive(Clone, Debug)]
 struct RequestTraceContext {
     request_id: String,
-    traceparent: String,
-    trace_id: String,
+    otel_context: Context,
+}
+
+#[derive(Debug)]
+struct HeaderExtractor {
+    traceparent: Option<String>,
+    tracestate: Option<String>,
+}
+
+impl Extractor for HeaderExtractor {
+    fn get(&self, key: &str) -> Option<&str> {
+        match key {
+            "traceparent" => self.traceparent.as_deref(),
+            "tracestate" => self.tracestate.as_deref(),
+            _ => None,
+        }
+    }
+
+    fn keys(&self) -> Vec<&str> {
+        vec!["traceparent", "tracestate"]
+    }
+}
+
+#[derive(Default)]
+struct HeaderInjector {
+    headers: HashMap<String, String>,
+}
+
+impl Injector for HeaderInjector {
+    fn set(&mut self, key: &str, value: String) {
+        self.headers.insert(key.to_ascii_lowercase(), value);
+    }
 }
 
 pub struct ObservabilityFairing;
@@ -32,22 +69,23 @@ impl ObservabilityFairing {
                     .map(str::to_owned)
                     .unwrap_or_else(|| Uuid::new_v4().to_string());
 
-                let incoming = request.headers().get_one("traceparent");
-                let traceparent = incoming
+                let traceparent = request
+                    .headers()
+                    .get_one("traceparent")
                     .filter(|value| valid_traceparent(value))
                     .map(str::to_owned);
-
-                let traceparent = traceparent.unwrap_or_else(|| {
-                    let trace_id = Uuid::new_v4().simple().to_string();
-                    let span_id = Uuid::new_v4().simple().to_string()[..16].to_owned();
-                    format!("00-{trace_id}-{span_id}-01")
+                let tracestate = request.headers().get_one("tracestate").map(str::to_owned);
+                let extractor = HeaderExtractor {
+                    traceparent,
+                    tracestate,
+                };
+                let otel_context = opentelemetry::global::get_text_map_propagator(|propagator| {
+                    propagator.extract(&extractor)
                 });
-                let trace_id = traceparent[3..35].to_owned();
 
                 RequestTraceContext {
                     request_id,
-                    traceparent,
-                    trace_id,
+                    otel_context,
                 }
             })
             .clone()
@@ -90,7 +128,6 @@ impl Fairing for ObservabilityFairing {
         let context = Self::context(request);
         tracing::debug!(
             request_id = %context.request_id,
-            trace_id = %context.trace_id,
             "request received"
         );
     }
@@ -98,16 +135,31 @@ impl Fairing for ObservabilityFairing {
     async fn on_response<'r>(&self, request: &'r Request<'_>, response: &mut Response<'r>) {
         let context = Self::context(request);
         response.set_header(Header::new("x-request-id", context.request_id.clone()));
-        response.set_header(Header::new("traceparent", context.traceparent.clone()));
 
         let span = tracing::info_span!(
             "http.request",
             request_id = %context.request_id,
-            trace_id = %context.trace_id,
             http.method = %request.method(),
             http.route = %request.uri(),
             http.status_code = response.status().code
         );
+
+        if context.otel_context.span().span_context().is_valid() {
+            let _ = span.set_parent(context.otel_context);
+        }
+
+        let mut injector = HeaderInjector::default();
+        opentelemetry::global::get_text_map_propagator(|propagator| {
+            propagator.inject_context(&span.context(), &mut injector);
+        });
+
+        if let Some(traceparent) = injector.headers.get("traceparent") {
+            response.set_header(Header::new("traceparent", traceparent.clone()));
+        }
+        if let Some(tracestate) = injector.headers.get("tracestate") {
+            response.set_header(Header::new("tracestate", tracestate.clone()));
+        }
+
         let _entered = span.enter();
         tracing::info!("request completed");
     }
@@ -115,7 +167,9 @@ impl Fairing for ObservabilityFairing {
 
 #[cfg(test)]
 mod tests {
-    use super::valid_traceparent;
+    use super::{HeaderExtractor, HeaderInjector, valid_traceparent};
+    use opentelemetry::{propagation::TextMapPropagator, trace::TraceContextExt};
+    use opentelemetry_sdk::propagation::TraceContextPropagator;
 
     #[test]
     fn accepts_valid_w3c_traceparent() {
@@ -133,5 +187,48 @@ mod tests {
         assert!(!valid_traceparent(
             "ff-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
         ));
+    }
+
+    #[test]
+    fn extracts_incoming_w3c_trace_context() {
+        let propagator = TraceContextPropagator::new();
+        let extractor = HeaderExtractor {
+            traceparent: Some("00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01".to_owned()),
+            tracestate: Some("vendor=value".to_owned()),
+        };
+
+        let context = propagator.extract(&extractor);
+        let span = context.span();
+        let span_context = span.span_context();
+
+        assert!(span_context.is_valid());
+        assert_eq!(
+            span_context.trace_id().to_string(),
+            "4bf92f3577b34da6a3ce929d0e0e4736"
+        );
+        assert_eq!(span_context.span_id().to_string(), "00f067aa0ba902b7");
+        assert_eq!(span_context.trace_state().header(), "vendor=value");
+    }
+
+    #[test]
+    fn injects_trace_context_from_an_extracted_context() {
+        let propagator = TraceContextPropagator::new();
+        let extractor = HeaderExtractor {
+            traceparent: Some("00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01".to_owned()),
+            tracestate: Some("vendor=value".to_owned()),
+        };
+        let context = propagator.extract(&extractor);
+        let mut injector = HeaderInjector::default();
+
+        propagator.inject_context(&context, &mut injector);
+
+        assert_eq!(
+            injector.headers.get("traceparent").map(String::as_str),
+            Some("00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01")
+        );
+        assert_eq!(
+            injector.headers.get("tracestate").map(String::as_str),
+            Some("vendor=value")
+        );
     }
 }
