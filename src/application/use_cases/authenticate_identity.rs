@@ -123,20 +123,42 @@ where
         let email = EmailAddress::new(command.email)
             .map_err(|_| AuthenticateIdentityError::InvalidCredentials)?;
 
-        let identity = self
+        let identity_lookup_span =
+            info_span!("identity.lookup", outcome = tracing::field::Empty);
+        let identity_result = self
             .identity_repository
             .find_by_email(&email)
-            .instrument(info_span!("identity.lookup"))
-            .await
-            .map_err(map_identity_error)?;
+            .instrument(identity_lookup_span.clone())
+            .await;
+        identity_lookup_span.record(
+            "outcome",
+            if identity_result.is_ok() {
+                "success"
+            } else {
+                "error"
+            },
+        );
+        let identity = identity_result.map_err(map_identity_error)?;
 
         let credential = match identity.as_ref() {
-            Some(identity) => self
-                .credential_repository
-                .find_by_identity_id(&identity.id())
-                .instrument(info_span!("credential.lookup"))
-                .await
-                .map_err(map_credential_error)?,
+            Some(identity) => {
+                let credential_lookup_span =
+                    info_span!("credential.lookup", outcome = tracing::field::Empty);
+                let credential_result = self
+                    .credential_repository
+                    .find_by_identity_id(&identity.id())
+                    .instrument(credential_lookup_span.clone())
+                    .await;
+                credential_lookup_span.record(
+                    "outcome",
+                    if credential_result.is_ok() {
+                        "success"
+                    } else {
+                        "error"
+                    },
+                );
+                credential_result.map_err(map_credential_error)?
+            }
             None => None,
         };
 
@@ -148,12 +170,20 @@ where
             .unwrap_or(&self.dummy_password_hash);
 
         // Always perform password verification for a valid email.
-        let password_matches = self
+        let password_verify_span =
+            info_span!("password.verify", outcome = tracing::field::Empty);
+        let password_result = self
             .password_hasher
             .verify(&command.password, password_hash)
-            .instrument(info_span!("password.verify"))
-            .await
-            .map_err(map_password_error)?;
+            .instrument(password_verify_span.clone())
+            .await;
+        let password_outcome = match &password_result {
+            Ok(true) => "success",
+            Ok(false) => "invalid_credentials",
+            Err(_) => "error",
+        };
+        password_verify_span.record("outcome", password_outcome);
+        let password_matches = password_result.map_err(map_password_error)?;
 
         if !password_matches {
             return Err(AuthenticateIdentityError::InvalidCredentials);
@@ -167,13 +197,33 @@ where
         let identity_id = identity.id().as_uuid();
         let user_id = identity.user_id().as_uuid();
 
-        let access_token = info_span!("access_token.generate")
-            .in_scope(|| self.token_issuer.issue(identity_id, user_id))
-            .map_err(map_token_error)?;
+        let access_token_span =
+            info_span!("access_token.generate", outcome = tracing::field::Empty);
+        let access_token_result =
+            access_token_span.in_scope(|| self.token_issuer.issue(identity_id, user_id));
+        access_token_span.record(
+            "outcome",
+            if access_token_result.is_ok() {
+                "success"
+            } else {
+                "error"
+            },
+        );
+        let access_token = access_token_result.map_err(map_token_error)?;
 
-        let generated = info_span!("refresh_token.generate")
-            .in_scope(|| self.refresh_token_generator.generate())
-            .map_err(map_refresh_generation_error)?;
+        let refresh_token_generate_span =
+            info_span!("refresh_token.generate", outcome = tracing::field::Empty);
+        let refresh_token_result =
+            refresh_token_generate_span.in_scope(|| self.refresh_token_generator.generate());
+        refresh_token_generate_span.record(
+            "outcome",
+            if refresh_token_result.is_ok() {
+                "success"
+            } else {
+                "error"
+            },
+        );
+        let generated = refresh_token_result.map_err(map_refresh_generation_error)?;
 
         let family_id = Uuid::new_v4();
 
@@ -187,11 +237,22 @@ where
 
         let raw_refresh_token = generated.raw_token().to_string();
 
-        self.refresh_token_repository
+        let refresh_token_save_span =
+            info_span!("refresh_token.save", outcome = tracing::field::Empty);
+        let save_result = self
+            .refresh_token_repository
             .save(&refresh_token)
-            .instrument(info_span!("refresh_token.save"))
-            .await
-            .map_err(map_refresh_repository_error)?;
+            .instrument(refresh_token_save_span.clone())
+            .await;
+        refresh_token_save_span.record(
+            "outcome",
+            if save_result.is_ok() {
+                "success"
+            } else {
+                "error"
+            },
+        );
+        save_result.map_err(map_refresh_repository_error)?;
 
         Ok(AuthenticateIdentityResult {
             identity_id,
