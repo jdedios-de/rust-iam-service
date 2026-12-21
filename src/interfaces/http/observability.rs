@@ -1,9 +1,9 @@
 use std::collections::HashMap;
 
 use opentelemetry::{
+    Context,
     propagation::{Extractor, Injector, TextMapPropagator},
     trace::TraceContextExt,
-    Context,
 };
 use rocket::{
     Data, Request, Response,
@@ -79,9 +79,9 @@ impl ObservabilityFairing {
                     traceparent,
                     tracestate,
                 };
-                let otel_context = opentelemetry::global::get_text_map_propagator(
-                    |propagator| propagator.extract(&extractor),
-                );
+                let otel_context = opentelemetry::global::get_text_map_propagator(|propagator| {
+                    propagator.extract(&extractor)
+                });
 
                 RequestTraceContext {
                     request_id,
@@ -144,12 +144,7 @@ impl Fairing for ObservabilityFairing {
             http.status_code = response.status().code
         );
 
-        if context
-            .otel_context
-            .span()
-            .span_context()
-            .is_valid()
-        {
+        if context.otel_context.span().span_context().is_valid() {
             span.set_parent(context.otel_context);
         }
 
@@ -173,10 +168,7 @@ impl Fairing for ObservabilityFairing {
 #[cfg(test)]
 mod tests {
     use super::{HeaderExtractor, HeaderInjector, valid_traceparent};
-    use opentelemetry::{
-        propagation::TextMapPropagator,
-        trace::TraceContextExt,
-    };
+    use opentelemetry::{propagation::TextMapPropagator, trace::TraceContextExt};
     use opentelemetry_sdk::propagation::TraceContextPropagator;
 
     #[test]
@@ -201,9 +193,7 @@ mod tests {
     fn extracts_incoming_w3c_trace_context() {
         let propagator = TraceContextPropagator::new();
         let extractor = HeaderExtractor {
-            traceparent: Some(
-                "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01".to_owned(),
-            ),
+            traceparent: Some("00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01".to_owned()),
             tracestate: Some("vendor=value".to_owned()),
         };
 
@@ -215,23 +205,15 @@ mod tests {
             span_context.trace_id().to_string(),
             "4bf92f3577b34da6a3ce929d0e0e4736"
         );
-        assert_eq!(
-            span_context.span_id().to_string(),
-            "00f067aa0ba902b7"
-        );
-        assert_eq!(
-            span_context.trace_state().header(),
-            "vendor=value"
-        );
+        assert_eq!(span_context.span_id().to_string(), "00f067aa0ba902b7");
+        assert_eq!(span_context.trace_state().header(), "vendor=value");
     }
 
     #[test]
     fn injects_trace_context_from_an_extracted_context() {
         let propagator = TraceContextPropagator::new();
         let extractor = HeaderExtractor {
-            traceparent: Some(
-                "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01".to_owned(),
-            ),
+            traceparent: Some("00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01".to_owned()),
             tracestate: Some("vendor=value".to_owned()),
         };
         let context = propagator.extract(&extractor);
