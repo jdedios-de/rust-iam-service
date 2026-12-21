@@ -36,6 +36,7 @@ use crate::application::use_cases::register_identity::{
 use crate::interfaces::http::{
     app_state::AppState,
     dto::requests::{RegisterRequest, RegisterResponse},
+    metrics,
 };
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -202,6 +203,7 @@ pub async fn login(
 
     match state.authenticate_identity.execute(command).await {
         Ok(result) => {
+            metrics::record_authentication_success();
             if let Err(error) = state
                 .audit_logger
                 .record(
@@ -225,6 +227,7 @@ pub async fn login(
         }
 
         Err(AuthenticateIdentityError::InvalidCredentials) => {
+            metrics::record_authentication_failure();
             if let Err(error) = state
                 .audit_logger
                 .record(

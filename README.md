@@ -2,7 +2,7 @@
 
 <img width="1536" height="1024" alt="image" src="https://github.com/user-attachments/assets/4facb958-03ca-45e6-939c-e02b4698e12e" />
 
-*Architecture overview. Prometheus rules are starter templates; a metrics exporter and OTLP trace exporter are not included yet.*
+*Architecture overview. The observability stack includes Prometheus metrics, OTLP trace export, Tempo storage, and Grafana dashboards.*
 
 
 A backend Identity and Access Management (IAM) REST API built with **Rust, Rocket, PostgreSQL, SQLx and Redis**, following Clean Architecture principles.
@@ -74,7 +74,9 @@ It includes Docker Compose deployment with Nginx as a reverse proxy and GitHub A
 - W3C `traceparent` validation and request/response propagation.
 - PostgreSQL security audit events protected by a SHA-256 hash chain and append-only triggers.
 - Current audit events: successful registration, successful login, and failed login.
-- Starter Prometheus alert rules for server errors, p95 latency, and authentication-failure spikes; a metrics exporter is still required.
+- Prometheus `/metrics` endpoint with HTTP request counters, latency histograms, and authentication outcome counters.
+- OpenTelemetry SDK exporting spans through OTLP to the OpenTelemetry Collector.
+- Docker Compose services for Prometheus, OpenTelemetry Collector, Grafana Tempo, and Grafana dashboards.
 
 ### Deployment
 - Multi-stage Docker build.
@@ -223,9 +225,30 @@ The current HTTP authentication integration records successful registration, suc
 
 Do not include credentials or token values in audit details. The migration revokes direct mutation privileges from `PUBLIC` and grants append-function execution to recognized application roles when present. This is tamper-evident rather than immutable against a database owner or superuser, who can alter triggers or schema. For stronger retention guarantees, export records to independently administered immutable/WORM storage.
 
-### Prometheus alert templates
+### Prometheus metrics
 
-`observability/prometheus-alerts.yml` includes starter rules for elevated HTTP 5xx rates, p95 request latency, and authentication-failure spikes. The expressions expect metric series from an HTTP metrics exporter. No exporter is wired into the application in this change, so the rules will not fire until metrics are produced and the rules are loaded into Prometheus.
+The Rocket metrics fairing records request totals and durations using bounded labels: service, method, registered route template, and status code. Authentication success and invalid-credential failure counters use only the service label. User IDs, emails, request IDs, tokens, and raw URLs are never metric labels.
+
+Prometheus scrapes `http://app:8000/metrics` inside the Compose network. Alert rules in `observability/prometheus-alerts.yml` cover elevated 5xx rates, p95 latency, and authentication-failure spikes.
+
+### OpenTelemetry traces
+
+The application initializes an OpenTelemetry SDK tracer and exports spans using OTLP/gRPC to the Collector at `otel-collector:4317`. The Collector batches and forwards traces to Tempo. Existing request ID and W3C `traceparent` validation/response propagation remain enabled; this integration adds SDK-based span export.
+
+### Local observability UI
+
+Start the stack with:
+
+```bash
+docker compose up --build -d
+```
+
+- Prometheus: [http://localhost:9090](http://localhost:9090)
+- Grafana: [http://localhost:3000](http://localhost:3000) (default username `admin`; set `GRAFANA_ADMIN_PASSWORD` in your environment before exposing Grafana beyond a trusted local network)
+- Tempo query API: available internally at `http://tempo:3200`
+- OpenTelemetry Collector OTLP: ports `4317` (gRPC) and `4318` (HTTP)
+
+Grafana provisions Prometheus and Tempo data sources and a Rust IAM overview dashboard automatically. The Compose configuration is intended for local development; secure credentials, TLS, network access, and retention policies before production use.
 
 ---
 

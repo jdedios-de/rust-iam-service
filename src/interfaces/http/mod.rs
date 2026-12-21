@@ -1,6 +1,7 @@
 pub mod app_state;
 pub mod client_ip;
 pub mod dto;
+pub mod metrics;
 pub mod observability;
 pub mod openapi;
 pub mod rate_limiting;
@@ -30,12 +31,13 @@ pub fn build_rocket(
 ) -> Rocket<Build> {
     rocket::build()
         .attach(observability::ObservabilityFairing)
+        .attach(metrics::MetricsFairing)
         .manage(state)
         .manage(database)
         .manage(AuthRateLimiterState(rate_limiter))
         .manage(client_ip_config)
         .register("/", rocket::catchers![too_many_requests])
-        .mount("/", rocket::routes![live, ready])
+        .mount("/", rocket::routes![live, ready, metrics::metrics_endpoint])
         .mount(
             "/api/v1/auth",
             rocket::routes![
