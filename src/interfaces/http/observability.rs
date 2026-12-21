@@ -17,7 +17,6 @@ use uuid::Uuid;
 #[derive(Clone, Debug)]
 struct RequestTraceContext {
     request_id: String,
-    otel_context: Context,
     span: tracing::Span,
 }
 
@@ -100,7 +99,68 @@ impl ObservabilityFairing {
                     propagator.extract(&extractor)
                 });
 
-                context.span.record("http.status_code", response.status().code);
+                let span = tracing::info_span!(
+                    "http.request",
+                    request_id = %request_id,
+                    http.method = %request.method(),
+                    http.route = %request.uri().path(),
+                    http.status_code = tracing::field::Empty
+                );
+                if otel_context.span().span_context().is_valid() {
+                    let _ = span.set_parent(otel_context);
+                }
+
+                RequestTraceContext { request_id, span }
+            })
+            .clone()
+    }
+}
+
+fn valid_traceparent(value: &str) -> bool {
+    if value.len() != 55 || !value.is_ascii() {
+        return false;
+    }
+
+    let bytes = value.as_bytes();
+    if &bytes[2..3] != b"-" || &bytes[35..36] != b"-" || &bytes[52..53] != b"-" {
+        return false;
+    }
+
+    let version = &value[0..2];
+    let trace_id = &value[3..35];
+    let span_id = &value[36..52];
+    let flags = &value[53..55];
+
+    version != "ff"
+        && trace_id.bytes().all(|byte| byte.is_ascii_hexdigit())
+        && span_id.bytes().all(|byte| byte.is_ascii_hexdigit())
+        && flags.bytes().all(|byte| byte.is_ascii_hexdigit())
+        && trace_id.bytes().any(|byte| byte != b'0')
+        && span_id.bytes().any(|byte| byte != b'0')
+}
+
+#[rocket::async_trait]
+impl Fairing for ObservabilityFairing {
+    fn info(&self) -> Info {
+        Info {
+            name: "Request correlation and W3C trace context",
+            kind: Kind::Request | Kind::Response,
+        }
+    }
+
+    async fn on_request(&self, request: &mut Request<'_>, _data: &mut Data<'_>) {
+        let context = Self::context(request);
+        tracing::debug!(
+            parent: &context.span,
+            request_id = %context.request_id,
+            "request received"
+        );
+    }
+
+    async fn on_response<'r>(&self, request: &'r Request<'_>, response: &mut Response<'r>) {
+        let context = Self::context(request);
+        response.set_header(Header::new("x-request-id", context.request_id.clone()));
+        context.span.record("http.status_code", response.status().code);
 
         let mut injector = HeaderInjector::default();
         opentelemetry::global::get_text_map_propagator(|propagator| {
@@ -151,7 +211,9 @@ mod tests {
     fn extracts_incoming_w3c_trace_context() {
         let propagator = TraceContextPropagator::new();
         let extractor = HeaderExtractor {
-            traceparent: Some("00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01".to_owned()),
+            traceparent: Some(
+                "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01".to_owned(),
+            ),
             tracestate: Some("vendor=value".to_owned()),
         };
 
@@ -172,7 +234,9 @@ mod tests {
     fn injects_trace_context_from_an_extracted_context() {
         let propagator = TraceContextPropagator::new();
         let extractor = HeaderExtractor {
-            traceparent: Some("00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01".to_owned()),
+            traceparent: Some(
+                "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01".to_owned(),
+            ),
             tracestate: Some("vendor=value".to_owned()),
         };
         let context = propagator.extract(&extractor);
