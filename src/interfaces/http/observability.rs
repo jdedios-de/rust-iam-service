@@ -176,7 +176,7 @@ impl Fairing for ObservabilityFairing {
 mod tests {
     use super::{HeaderExtractor, HeaderInjector, valid_traceparent};
     use opentelemetry::{
-        propagation::{Injector, TextMapPropagator},
+        propagation::TextMapPropagator,
         trace::TraceContextExt,
     };
     use opentelemetry_sdk::propagation::TraceContextPropagator;
