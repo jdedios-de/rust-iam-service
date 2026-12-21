@@ -219,7 +219,7 @@ Never log passwords, authorization headers, access tokens, refresh tokens, or ra
 
 The Rocket observability fairing validates incoming `x-request-id` values (maximum 128 characters; ASCII letters, digits, hyphens, underscores, and periods) or generates a UUID. It validates the W3C `traceparent` format and replaces missing or invalid values with a fresh trace context. Both headers are returned in the HTTP response, and request-correlation fields are included in logs.
 
-The application also initializes an OpenTelemetry SDK tracer and exports spans over OTLP/gRPC to the Collector. **Important current limitation:** the fairing creates the `http.request` span in its response callback, after request handling has completed. That span therefore does not measure or parent the full request-processing lifecycle. In addition, the validated incoming `traceparent` is not currently extracted into the OpenTelemetry context, so the trace ID returned in the HTTP header is not guaranteed to match the trace ID recorded by Tempo. Treat the current integration as an initial span-export pipeline, not yet complete end-to-end distributed trace-context propagation.
+The application also initializes an OpenTelemetry SDK tracer and exports spans over OTLP/gRPC to the Collector. Incoming W3C `traceparent` context is extracted and propagated into the request's OpenTelemetry trace: an integration check against the merged `main` build confirmed that a supplied trace ID was preserved in the login trace, with a new server span ID returned in the response. Missing or invalid trace context is handled by creating a fresh trace context. **Current limitation:** the fairing creates the `http.request` span in its response callback, after request handling has completed. That span therefore does not measure or parent the full request-processing lifecycle. Treat the current integration as validated trace-context propagation with incomplete request-lifecycle instrumentation, not as full end-to-end instrumentation.
 
 ### Security audit events
 
@@ -1026,7 +1026,6 @@ Potential future improvements:
 - Production TLS and deployment hardening.
 
 ### Infrastructure and Operations
-- Improve W3C trace-context extraction and propagation so inbound `traceparent` values correlate with OpenTelemetry trace IDs.
 - Move HTTP span creation to the start of request handling and instrument the complete request lifecycle.
 - Add spans for database and other important internal operations.
 - Expand authentication metrics beyond login success and invalid-credential failure.
@@ -1053,7 +1052,7 @@ The repository currently implements:
 - OpenAPI and Swagger UI.
 - GitHub Actions CI.
 - Structured JSON application logging and request correlation.
-- W3C `traceparent` validation and response propagation, alongside an initial OpenTelemetry OTLP/gRPC span-export pipeline (full context correlation and request-lifecycle instrumentation remain future work).
+- W3C `traceparent` validation, extraction, and propagation into OpenTelemetry traces, verified with a login request against the merged `main` Docker build. Full request-lifecycle instrumentation remains future work.
 - Prometheus HTTP request counters and latency histograms, plus login success/failure counters.
 - OpenTelemetry Collector and Tempo trace pipeline.
 - Grafana dashboards with provisioned Prometheus and Tempo data sources.
