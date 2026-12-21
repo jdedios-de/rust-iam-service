@@ -159,7 +159,9 @@ impl Fairing for ObservabilityFairing {
     async fn on_response<'r>(&self, request: &'r Request<'_>, response: &mut Response<'r>) {
         let context = Self::context(request);
         response.set_header(Header::new("x-request-id", context.request_id.clone()));
-        context.span.record("http.status_code", response.status().code);
+        context
+            .span
+            .record("http.status_code", response.status().code);
 
         let mut injector = HeaderInjector::default();
         opentelemetry::global::get_text_map_propagator(|propagator| {
@@ -210,9 +212,7 @@ mod tests {
     fn extracts_incoming_w3c_trace_context() {
         let propagator = TraceContextPropagator::new();
         let extractor = HeaderExtractor {
-            traceparent: Some(
-                "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01".to_owned(),
-            ),
+            traceparent: Some("00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01".to_owned()),
             tracestate: Some("vendor=value".to_owned()),
         };
 
