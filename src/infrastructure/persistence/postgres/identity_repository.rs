@@ -1,5 +1,6 @@
 use async_trait::async_trait;
 use sqlx::{PgPool, Row};
+use tracing::{Instrument, info_span};
 
 use crate::application::ports::identity_repository::{IdentityRepository, IdentityRepositoryError};
 use crate::domain::{
@@ -135,13 +136,29 @@ impl IdentityRepository for PostgresIdentityRepository {
         &self,
         email: &EmailAddress,
     ) -> Result<Option<Identity>, IdentityRepositoryError> {
-        let row = sqlx::query(
+        let span = info_span!(
+            "postgres.query",
+            db_system_name = "postgresql",
+            db_operation_name = "SELECT",
+            db_collection_name = "identities",
+            db_query_summary = "SELECT identities by email",
+            outcome = tracing::field::Empty
+        );
+
+        let query_result = sqlx::query(
             "SELECT id, user_id, email, status, created_at, updated_at FROM identities WHERE email = $1"
         )
         .bind(email.as_str())
         .fetch_optional(&self.pool)
-        .await
-        .map_err(|_| IdentityRepositoryError::Persistence)?;
+        .instrument(span.clone())
+        .await;
+
+        span.record(
+            "outcome",
+            if query_result.is_ok() { "success" } else { "error" },
+        );
+
+        let row = query_result.map_err(|_| IdentityRepositoryError::Persistence)?;
 
         row.map(map_row).transpose()
     }
