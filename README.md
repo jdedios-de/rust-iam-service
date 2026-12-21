@@ -241,7 +241,7 @@ Prometheus scrapes `http://app:8000/metrics` inside the Compose network. Alert r
 
 ### OpenTelemetry traces
 
-The application initializes an OpenTelemetry SDK tracer with service name `rust-iam-service` and exports spans using OTLP/gRPC to the Collector at `otel-collector:4317`. The Collector batches and forwards traces to Tempo. The current HTTP instrumentation emits an `http.request` span from the response fairing; it does not yet provide full-lifecycle request spans or comprehensive database and internal-operation spans. See the trace-context limitations above.
+The application initializes an OpenTelemetry SDK tracer with service name `rust-iam-service` and exports spans using OTLP/gRPC to the Collector at `otel-collector:4317`. The Collector batches and forwards traces to Tempo. The current HTTP instrumentation emits an `http.request` span from the response fairing and attaches application-level spans to registration, login, refresh-token, and logout flows. PostgreSQL spans cover the registration inserts, login queries/token persistence, and refresh-token lookup/revocation paths described above. Refresh-token rotation is represented by an application span around its repository operation. This does not yet provide a full-lifecycle request span or exhaustive instrumentation of every SQL statement. See the trace-context limitations above.
 
 ### Local observability UI
 
@@ -954,7 +954,7 @@ The following scenarios were manually checked against the merged `main` build us
 - Sent a malformed `traceparent` and confirmed that a fresh trace context was generated.
 - Registered an identity and logged in successfully; confirmed the login HTTP span was exported and visible in Tempo with route `/api/v1/auth/login` and HTTP status `200`.
 
-These checks validate trace-context handling and trace export for the tested login flow. They do not establish full request-lifecycle instrumentation; see the limitation in the Observability section.
+Login tracing, including its six authentication child spans and three PostgreSQL query spans, was manually inspected in Tempo. A successful login and an invalid-password login were checked; the password-verification outcome was `invalid_credentials` and token-generation spans were correctly absent on the failed path. Registration, refresh-token rotation, and logout tracing are added in the current change and require the manual verification steps after local checkout; do not treat them as manually verified until those checks are completed. These checks do not establish full request-lifecycle instrumentation; see the limitation in the Observability section.
 
 ### Run Tests
 
@@ -1039,7 +1039,7 @@ Potential future improvements:
 
 ### Infrastructure and Operations
 - Move HTTP span creation to the start of request handling and instrument the complete request lifecycle.
-- Add spans for database and other important internal operations.
+- Expand database spans to cover the remaining SQL statements and transaction boundaries.
 - Expand authentication metrics beyond login success and invalid-credential failure.
 - Add automated container image publishing.
 - Add deployment automation.
