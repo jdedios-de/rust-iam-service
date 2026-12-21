@@ -91,8 +91,10 @@ pub struct ApiError {
 pub async fn register(
     state: &State<AppState>,
     _rate_limit: RegistrationRateLimit,
+    trace_span: RequestTraceSpan,
     request: Json<RegisterRequest>,
 ) -> Result<Json<RegisterResponse>, (Status, Json<ApiError>)> {
+    async move {
     let command = RegisterIdentityCommand {
         user_id: request.user_id,
         email: request.email.clone(),
@@ -148,6 +150,9 @@ pub async fn register(
             }),
         )),
     }
+    }
+    .instrument(trace_span.span)
+    .await
 }
 
 #[utoipa::path(
@@ -377,8 +382,10 @@ pub async fn verify_token(
 #[post("/refresh", format = "json", data = "<request>")]
 pub async fn refresh(
     state: &State<AppState>,
+    trace_span: RequestTraceSpan,
     request: Json<RefreshTokenRequest>,
 ) -> Result<Json<RefreshTokenResponse>, (Status, Json<ApiError>)> {
+    async move {
     let command = RefreshIdentityCommand {
         refresh_token: request.refresh_token.clone(),
     };
@@ -413,6 +420,9 @@ pub async fn refresh(
             }),
         )),
     }
+    }
+    .instrument(trace_span.span)
+    .await
 }
 
 #[utoipa::path(
@@ -433,8 +443,10 @@ pub async fn refresh(
 #[post("/logout", format = "json", data = "<request>")]
 pub async fn logout(
     state: &State<AppState>,
+    trace_span: RequestTraceSpan,
     request: Json<RefreshTokenRequest>,
 ) -> Result<Status, (Status, Json<ApiError>)> {
+    async move {
     let command = LogoutIdentityCommand {
         refresh_token: request.refresh_token.clone(),
     };
@@ -448,6 +460,9 @@ pub async fn logout(
             }),
         )),
     }
+    }
+    .instrument(trace_span.span)
+    .await
 }
 
 #[utoipa::path(
