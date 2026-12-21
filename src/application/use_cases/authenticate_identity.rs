@@ -97,10 +97,7 @@ where
         &self,
         command: AuthenticateIdentityCommand,
     ) -> Result<AuthenticateIdentityResult, AuthenticateIdentityError> {
-        let span = info_span!(
-            "authenticate_identity",
-            outcome = tracing::field::Empty
-        );
+        let span = info_span!("authenticate_identity", outcome = tracing::field::Empty);
 
         let result = self.execute_inner(command).instrument(span.clone()).await;
 
