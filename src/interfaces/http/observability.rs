@@ -9,6 +9,7 @@ use rocket::{
     Data, Request, Response,
     fairing::{Fairing, Info, Kind},
     http::Header,
+    request::{FromRequest, Outcome},
 };
 use tracing_opentelemetry::OpenTelemetrySpanExt;
 use uuid::Uuid;
@@ -17,6 +18,7 @@ use uuid::Uuid;
 struct RequestTraceContext {
     request_id: String,
     otel_context: Context,
+    span: tracing::Span,
 }
 
 #[derive(Debug)]
@@ -52,6 +54,21 @@ impl Injector for HeaderInjector {
 
 pub struct ObservabilityFairing;
 
+pub struct RequestTraceSpan {
+    pub(crate) span: tracing::Span,
+}
+
+#[rocket::async_trait]
+impl<'r> FromRequest<'r> for RequestTraceSpan {
+    type Error = ();
+
+    async fn from_request(request: &'r Request<'_>) -> Outcome<Self, Self::Error> {
+        Outcome::Success(Self {
+            span: ObservabilityFairing::context(request).span,
+        })
+    }
+}
+
 impl ObservabilityFairing {
     fn context(request: &Request<'_>) -> RequestTraceContext {
         request
@@ -83,74 +100,11 @@ impl ObservabilityFairing {
                     propagator.extract(&extractor)
                 });
 
-                RequestTraceContext {
-                    request_id,
-                    otel_context,
-                }
-            })
-            .clone()
-    }
-}
-
-fn valid_traceparent(value: &str) -> bool {
-    if value.len() != 55 || !value.is_ascii() {
-        return false;
-    }
-
-    let bytes = value.as_bytes();
-    if &bytes[2..3] != b"-" || &bytes[35..36] != b"-" || &bytes[52..53] != b"-" {
-        return false;
-    }
-
-    let version = &value[0..2];
-    let trace_id = &value[3..35];
-    let span_id = &value[36..52];
-    let flags = &value[53..55];
-
-    version != "ff"
-        && trace_id.bytes().all(|byte| byte.is_ascii_hexdigit())
-        && span_id.bytes().all(|byte| byte.is_ascii_hexdigit())
-        && flags.bytes().all(|byte| byte.is_ascii_hexdigit())
-        && trace_id.bytes().any(|byte| byte != b'0')
-        && span_id.bytes().any(|byte| byte != b'0')
-}
-
-#[rocket::async_trait]
-impl Fairing for ObservabilityFairing {
-    fn info(&self) -> Info {
-        Info {
-            name: "Request correlation and W3C trace context",
-            kind: Kind::Request | Kind::Response,
-        }
-    }
-
-    async fn on_request(&self, request: &mut Request<'_>, _data: &mut Data<'_>) {
-        let context = Self::context(request);
-        tracing::debug!(
-            request_id = %context.request_id,
-            "request received"
-        );
-    }
-
-    async fn on_response<'r>(&self, request: &'r Request<'_>, response: &mut Response<'r>) {
-        let context = Self::context(request);
-        response.set_header(Header::new("x-request-id", context.request_id.clone()));
-
-        let span = tracing::info_span!(
-            "http.request",
-            request_id = %context.request_id,
-            http.method = %request.method(),
-            http.route = %request.uri(),
-            http.status_code = response.status().code
-        );
-
-        if context.otel_context.span().span_context().is_valid() {
-            let _ = span.set_parent(context.otel_context);
-        }
+                context.span.record("http.status_code", response.status().code);
 
         let mut injector = HeaderInjector::default();
         opentelemetry::global::get_text_map_propagator(|propagator| {
-            propagator.inject_context(&span.context(), &mut injector);
+            propagator.inject_context(&context.span.context(), &mut injector);
         });
 
         if let Some(traceparent) = injector.headers.get("traceparent") {
@@ -160,8 +114,12 @@ impl Fairing for ObservabilityFairing {
             response.set_header(Header::new("tracestate", tracestate.clone()));
         }
 
-        let _entered = span.enter();
-        tracing::info!("request completed");
+        tracing::info!(
+            parent: &context.span,
+            request_id = %context.request_id,
+            http.status_code = response.status().code,
+            "request completed"
+        );
     }
 }
 
