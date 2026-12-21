@@ -97,6 +97,28 @@ where
         &self,
         command: AuthenticateIdentityCommand,
     ) -> Result<AuthenticateIdentityResult, AuthenticateIdentityError> {
+        let span = info_span!(
+            "authenticate_identity",
+            outcome = tracing::field::Empty
+        );
+
+        let result = self.execute_inner(command).instrument(span.clone()).await;
+
+        let outcome = match &result {
+            Ok(_) => "success",
+            Err(AuthenticateIdentityError::InvalidCredentials) => "invalid_credentials",
+            Err(AuthenticateIdentityError::AuthenticationUnavailable) => "unavailable",
+        };
+
+        span.record("outcome", outcome);
+
+        result
+    }
+
+    async fn execute_inner(
+        &self,
+        command: AuthenticateIdentityCommand,
+    ) -> Result<AuthenticateIdentityResult, AuthenticateIdentityError> {
         if self.refresh_token_lifetime <= Duration::zero() {
             return Err(AuthenticateIdentityError::AuthenticationUnavailable);
         }
