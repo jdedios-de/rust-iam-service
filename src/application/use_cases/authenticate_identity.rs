@@ -1,7 +1,7 @@
 use chrono::{Duration, Utc};
 use thiserror::Error;
-use uuid::Uuid;
 use tracing::{Instrument, info_span};
+use uuid::Uuid;
 
 use crate::application::ports::{
     identity_repository::{IdentityRepository, IdentityRepositoryError},
