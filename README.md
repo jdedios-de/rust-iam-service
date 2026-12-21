@@ -1,6 +1,7 @@
 # Rust IAM Service
 
-<img width="1536" height="1024" alt="image" src="https://github.com/user-attachments/assets/4facb958-03ca-45e6-939c-e02b4698e12e" />
+<img width="1535" height="1024" alt="image" src="https://github.com/user-attachments/assets/cc40fa80-b917-4ec5-bd1f-42a43f205c0c" />
+
 
 *Architecture overview. The observability stack includes Prometheus metrics, OTLP trace export, Tempo storage, and Grafana dashboards.*
 
