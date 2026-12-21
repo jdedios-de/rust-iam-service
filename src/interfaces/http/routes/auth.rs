@@ -1,4 +1,5 @@
 use rocket::request::{FromRequest, Outcome};
+use tracing::Instrument;
 
 use rocket::{Request, State, get, http::Status, post, serde::json::Json};
 
@@ -35,6 +36,7 @@ use crate::application::use_cases::register_identity::{
 
 use crate::interfaces::http::{
     app_state::AppState,
+    observability::RequestTraceSpan,
     dto::requests::{RegisterRequest, RegisterResponse},
     metrics,
 };
@@ -194,8 +196,10 @@ pub async fn register(
 pub async fn login(
     state: &State<AppState>,
     _rate_limit: LoginRateLimit,
+    trace_span: RequestTraceSpan,
     request: Json<LoginRequest>,
 ) -> Result<Json<LoginResponse>, (Status, Json<ApiError>)> {
+    async move {
     let command = AuthenticateIdentityCommand {
         email: request.email.clone(),
         password: request.password.clone(),
@@ -256,6 +260,10 @@ pub async fn login(
             }),
         )),
     }
+
+    }
+    .instrument(trace_span.span)
+    .await
 }
 
 pub struct AuthorizationToken(Option<String>);
