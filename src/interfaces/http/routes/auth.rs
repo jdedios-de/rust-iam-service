@@ -1,4 +1,5 @@
 use rocket::request::{FromRequest, Outcome};
+use tracing::Instrument;
 
 use rocket::{Request, State, get, http::Status, post, serde::json::Json};
 
@@ -37,6 +38,7 @@ use crate::interfaces::http::{
     app_state::AppState,
     dto::requests::{RegisterRequest, RegisterResponse},
     metrics,
+    observability::RequestTraceSpan,
 };
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -194,68 +196,73 @@ pub async fn register(
 pub async fn login(
     state: &State<AppState>,
     _rate_limit: LoginRateLimit,
+    trace_span: RequestTraceSpan,
     request: Json<LoginRequest>,
 ) -> Result<Json<LoginResponse>, (Status, Json<ApiError>)> {
-    let command = AuthenticateIdentityCommand {
-        email: request.email.clone(),
-        password: request.password.clone(),
-    };
+    async move {
+        let command = AuthenticateIdentityCommand {
+            email: request.email.clone(),
+            password: request.password.clone(),
+        };
 
-    match state.authenticate_identity.execute(command).await {
-        Ok(result) => {
-            metrics::record_authentication_success();
-            if let Err(error) = state
-                .audit_logger
-                .record(
-                    "identity.login.succeeded",
-                    Some(result.identity_id),
-                    Some(result.identity_id),
-                    None,
-                    serde_json::json!({"outcome": "success"}),
-                )
-                .await
-            {
-                tracing::error!(%error, "failed to persist login audit event");
+        match state.authenticate_identity.execute(command).await {
+            Ok(result) => {
+                metrics::record_authentication_success();
+                if let Err(error) = state
+                    .audit_logger
+                    .record(
+                        "identity.login.succeeded",
+                        Some(result.identity_id),
+                        Some(result.identity_id),
+                        None,
+                        serde_json::json!({"outcome": "success"}),
+                    )
+                    .await
+                {
+                    tracing::error!(%error, "failed to persist login audit event");
+                }
+                Ok(Json(LoginResponse {
+                    identity_id: result.identity_id,
+                    user_id: result.user_id,
+                    access_token: result.access_token,
+                    refresh_token: result.refresh_token,
+                    token_type: "Bearer".to_string(),
+                }))
             }
-            Ok(Json(LoginResponse {
-                identity_id: result.identity_id,
-                user_id: result.user_id,
-                access_token: result.access_token,
-                refresh_token: result.refresh_token,
-                token_type: "Bearer".to_string(),
-            }))
-        }
 
-        Err(AuthenticateIdentityError::InvalidCredentials) => {
-            metrics::record_authentication_failure();
-            if let Err(error) = state
-                .audit_logger
-                .record(
-                    "identity.login.failed",
-                    None,
-                    None,
-                    None,
-                    serde_json::json!({"reason": "invalid_credentials"}),
-                )
-                .await
-            {
-                tracing::error!(%error, "failed to persist failed-login audit event");
+            Err(AuthenticateIdentityError::InvalidCredentials) => {
+                metrics::record_authentication_failure();
+                if let Err(error) = state
+                    .audit_logger
+                    .record(
+                        "identity.login.failed",
+                        None,
+                        None,
+                        None,
+                        serde_json::json!({"reason": "invalid_credentials"}),
+                    )
+                    .await
+                {
+                    tracing::error!(%error, "failed to persist failed-login audit event");
+                }
+                Err((
+                    Status::Unauthorized,
+                    Json(ApiError {
+                        error: "Invalid email or password".to_string(),
+                    }),
+                ))
             }
-            Err((
-                Status::Unauthorized,
+
+            Err(AuthenticateIdentityError::AuthenticationUnavailable) => Err((
+                Status::InternalServerError,
                 Json(ApiError {
-                    error: "Invalid email or password".to_string(),
+                    error: "Authentication service unavailable".to_string(),
                 }),
-            ))
+            )),
         }
-
-        Err(AuthenticateIdentityError::AuthenticationUnavailable) => Err((
-            Status::InternalServerError,
-            Json(ApiError {
-                error: "Authentication service unavailable".to_string(),
-            }),
-        )),
     }
+    .instrument(trace_span.span)
+    .await
 }
 
 pub struct AuthorizationToken(Option<String>);
