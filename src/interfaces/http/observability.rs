@@ -1,7 +1,6 @@
 use std::collections::HashMap;
 
 use opentelemetry::{
-    Context,
     propagation::{Extractor, Injector},
     trace::TraceContextExt,
 };
