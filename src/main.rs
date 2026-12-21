@@ -1,4 +1,4 @@
-use opentelemetry::{global, propagation::TextMapPropagator, trace::TracerProvider as _};
+use opentelemetry::{global, trace::TracerProvider as _};
 use opentelemetry_otlp::SpanExporter;
 use opentelemetry_sdk::{Resource, propagation::TraceContextPropagator};
 use opentelemetry_sdk::trace::SdkTracerProvider;
