@@ -123,8 +123,7 @@ where
         let email = EmailAddress::new(command.email)
             .map_err(|_| AuthenticateIdentityError::InvalidCredentials)?;
 
-        let identity_lookup_span =
-            info_span!("identity.lookup", outcome = tracing::field::Empty);
+        let identity_lookup_span = info_span!("identity.lookup", outcome = tracing::field::Empty);
         let identity_result = self
             .identity_repository
             .find_by_email(&email)
@@ -170,8 +169,7 @@ where
             .unwrap_or(&self.dummy_password_hash);
 
         // Always perform password verification for a valid email.
-        let password_verify_span =
-            info_span!("password.verify", outcome = tracing::field::Empty);
+        let password_verify_span = info_span!("password.verify", outcome = tracing::field::Empty);
         let password_result = self
             .password_hasher
             .verify(&command.password, password_hash)
