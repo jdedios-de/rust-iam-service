@@ -219,7 +219,7 @@ Never log passwords, authorization headers, access tokens, refresh tokens, or ra
 
 The Rocket observability fairing validates incoming `x-request-id` values (maximum 128 characters; ASCII letters, digits, hyphens, underscores, and periods) or generates a UUID. It validates the W3C `traceparent` format and replaces missing or invalid values with a fresh trace context. Both headers are returned in the HTTP response, and request-correlation fields are included in logs.
 
-The application also initializes an OpenTelemetry SDK tracer and exports spans over OTLP/gRPC to the Collector. Incoming W3C `traceparent` context is extracted and propagated into the request's OpenTelemetry trace: an integration check against the merged `main` build confirmed that a supplied trace ID was preserved in the login trace, with a new server span ID returned in the response. Missing or invalid trace context is handled by creating a fresh trace context. **Current limitation:** the fairing creates the `http.request` span in its response callback, after request handling has completed. That span therefore does not measure or parent the full request-processing lifecycle. Treat the current integration as validated trace-context propagation with incomplete request-lifecycle instrumentation, not as full end-to-end instrumentation.
+The application also initializes an OpenTelemetry SDK tracer and exports spans over OTLP/gRPC to the Collector. For an incoming valid W3C `traceparent`, the fairing extracts the remote trace context and applies it to the OpenTelemetry context used for the exported HTTP span. This preserves the caller's trace ID while the service creates its own server span ID; the response includes the resulting `traceparent`. Missing or malformed trace context is not trusted and results in a newly generated trace context. A manual integration check against the merged `main` Docker build confirmed that a supplied trace ID was preserved in the login trace. **Current limitation:** the fairing creates the `http.request` span in its response callback, after request handling has completed. That span therefore does not measure or parent the full request-processing lifecycle. Treat the current integration as validated trace-context propagation with incomplete request-lifecycle instrumentation, not as full end-to-end instrumentation.
 
 ### Security audit events
 
@@ -944,6 +944,18 @@ The HTTP observability module includes unit tests for accepting a valid W3C `tra
 
 The project includes domain, application, HTTP and infrastructure integration tests.
 
+### Manual Docker observability verification
+
+The following scenarios were manually checked against the merged `main` build using Docker Compose; they are verification notes, not a claim that each scenario is an automated CI test:
+
+- Confirmed the application and supporting Compose services started and reported healthy status.
+- Confirmed `GET /health/live` returned HTTP `200` and a generated W3C `traceparent`.
+- Sent a valid incoming `traceparent` with a known trace ID and confirmed that the same trace ID appeared in the login trace in Grafana Tempo; the service returned a new server span ID.
+- Sent a malformed `traceparent` and confirmed that a fresh trace context was generated.
+- Registered an identity and logged in successfully; confirmed the login HTTP span was exported and visible in Tempo with route `/api/v1/auth/login` and HTTP status `200`.
+
+These checks validate trace-context handling and trace export for the tested login flow. They do not establish full request-lifecycle instrumentation; see the limitation in the Observability section.
+
 ### Run Tests
 
 ```bash
@@ -1052,7 +1064,7 @@ The repository currently implements:
 - OpenAPI and Swagger UI.
 - GitHub Actions CI.
 - Structured JSON application logging and request correlation.
-- W3C `traceparent` validation, extraction, and propagation into OpenTelemetry traces, verified with a login request against the merged `main` Docker build. Full request-lifecycle instrumentation remains future work.
+- W3C `traceparent` validation, extraction, and propagation into the exported login HTTP trace, manually verified against the merged `main` Docker build. The manual checks are documented separately from automated unit/integration tests. Full request-lifecycle instrumentation remains future work.
 - Prometheus HTTP request counters and latency histograms, plus login success/failure counters.
 - OpenTelemetry Collector and Tempo trace pipeline.
 - Grafana dashboards with provisioned Prometheus and Tempo data sources.
