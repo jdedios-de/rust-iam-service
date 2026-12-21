@@ -74,9 +74,11 @@ It includes Docker Compose deployment with Nginx as a reverse proxy and GitHub A
 - W3C `traceparent` validation and request/response propagation.
 - PostgreSQL security audit events protected by a SHA-256 hash chain and append-only triggers.
 - Current audit events: successful registration, successful login, and failed login.
-- Prometheus `/metrics` endpoint with HTTP request counters, latency histograms, and authentication outcome counters.
-- OpenTelemetry SDK exporting spans through OTLP to the OpenTelemetry Collector.
-- Docker Compose services for Prometheus, OpenTelemetry Collector, Grafana Tempo, and Grafana dashboards.
+- Prometheus `/metrics` endpoint exposing HTTP request counters, request-duration histograms, and authentication success/failure counters.
+- OpenTelemetry SDK with an OTLP/gRPC exporter sending spans to the OpenTelemetry Collector.
+- Grafana Tempo for trace storage and querying.
+- Prometheus alert rules for elevated HTTP 5xx rates, high p95 latency, and authentication-failure spikes.
+- Grafana provisioning for Prometheus and Tempo data sources and a Rust IAM overview dashboard.
 
 ### Deployment
 - Multi-stage Docker build.
@@ -106,6 +108,11 @@ It includes Docker Compose deployment with Nginx as a reverse proxy and GitHub A
 | Docker | Containerization |
 | Docker Compose | Service orchestration |
 | Nginx | Reverse proxy |
+| OpenTelemetry | Distributed tracing SDK and OTLP span export |
+| OpenTelemetry Collector | Receives and forwards OTLP traces |
+| Grafana Tempo | Trace storage and querying |
+| Prometheus | Metrics collection and alert-rule evaluation |
+| Grafana | Metrics and trace dashboards |
 | GitHub Actions | Continuous integration |
 
 ---
@@ -209,9 +216,9 @@ Never log passwords, authorization headers, access tokens, refresh tokens, or ra
 
 ### Request IDs and W3C trace context
 
-The Rocket observability fairing validates incoming `x-request-id` values (maximum 128 characters; ASCII letters, digits, hyphens, underscores, and periods) or generates a UUID. It validates the W3C `traceparent` format and replaces missing or invalid values with a fresh trace context. Both headers are returned in the HTTP response. The fairing also emits request-correlation log fields.
+The Rocket observability fairing validates incoming `x-request-id` values (maximum 128 characters; ASCII letters, digits, hyphens, underscores, and periods) or generates a UUID. It validates the W3C `traceparent` format and replaces missing or invalid values with a fresh trace context. Both headers are returned in the HTTP response, and request-correlation fields are included in logs.
 
-This is trace-context propagation, not a complete distributed tracing deployment. The repository does not currently configure an OpenTelemetry SDK, OTLP exporter, or collector.
+The application also initializes an OpenTelemetry SDK tracer and exports spans over OTLP/gRPC to the Collector. **Important current limitation:** the fairing creates the `http.request` span in its response callback, after request handling has completed. That span therefore does not measure or parent the full request-processing lifecycle. In addition, the validated incoming `traceparent` is not currently extracted into the OpenTelemetry context, so the trace ID returned in the HTTP header is not guaranteed to match the trace ID recorded by Tempo. Treat the current integration as an initial span-export pipeline, not yet complete end-to-end distributed trace-context propagation.
 
 ### Security audit events
 
@@ -227,13 +234,13 @@ Do not include credentials or token values in audit details. The migration revok
 
 ### Prometheus metrics
 
-The Rocket metrics fairing records request totals and durations using bounded labels: service, method, registered route template, and status code. Authentication success and invalid-credential failure counters use only the service label. User IDs, emails, request IDs, tokens, and raw URLs are never metric labels.
+The Rocket metrics fairing records `http_server_requests_total` and `http_server_request_duration_seconds` using bounded labels: service, method, registered route template, and status code (the histogram omits status code). Authentication counters are exposed as `iam_authentication_successes_total` and `iam_authentication_failures_total`; both currently cover login success and invalid-credential login failure, rather than every authentication-related operation. User IDs, emails, request IDs, tokens, and raw URLs are never metric labels.
 
-Prometheus scrapes `http://app:8000/metrics` inside the Compose network. Alert rules in `observability/prometheus-alerts.yml` cover elevated 5xx rates, p95 latency, and authentication-failure spikes.
+Prometheus scrapes `http://app:8000/metrics` inside the Compose network. Alert rules in `observability/prometheus-alerts.yml` cover a 5xx ratio above 2%, p95 request latency above one second, and authentication failures above five per second (each with its configured pending period).
 
 ### OpenTelemetry traces
 
-The application initializes an OpenTelemetry SDK tracer and exports spans using OTLP/gRPC to the Collector at `otel-collector:4317`. The Collector batches and forwards traces to Tempo. Existing request ID and W3C `traceparent` validation/response propagation remain enabled; this integration adds SDK-based span export.
+The application initializes an OpenTelemetry SDK tracer with service name `rust-iam-service` and exports spans using OTLP/gRPC to the Collector at `otel-collector:4317`. The Collector batches and forwards traces to Tempo. The current HTTP instrumentation emits an `http.request` span from the response fairing; it does not yet provide full-lifecycle request spans or comprehensive database and internal-operation spans. See the trace-context limitations above.
 
 ### Local observability UI
 
@@ -245,8 +252,8 @@ docker compose up --build -d
 
 - Prometheus: [http://localhost:9090](http://localhost:9090)
 - Grafana: [http://localhost:3000](http://localhost:3000) (default username `admin`; set `GRAFANA_ADMIN_PASSWORD` in your environment before exposing Grafana beyond a trusted local network)
-- Tempo query API: available internally at `http://tempo:3200`
-- OpenTelemetry Collector OTLP: ports `4317` (gRPC) and `4318` (HTTP)
+- Tempo query API: available internally at `http://tempo:3200` (not published on the host by the supplied Compose file)
+- OpenTelemetry Collector OTLP receivers: host ports `4317` (gRPC) and `4318` (HTTP)
 
 Grafana provisions Prometheus and Tempo data sources and a Rust IAM overview dashboard automatically. The Compose configuration is intended for local development; secure credentials, TLS, network access, and retention policies before production use.
 
@@ -755,7 +762,7 @@ The repository includes:
 - `compose.yaml`
 - `nginx/conf.d/default.conf`
 
-The Compose deployment contains four services:
+The Compose deployment contains eight services:
 
 | Service | Purpose |
 |---|---|
@@ -763,6 +770,10 @@ The Compose deployment contains four services:
 | app | Rust IAM API with liveness/readiness probes |
 | postgres | PostgreSQL database |
 | redis | Rate-limit storage |
+| otel-collector | OTLP trace receiver and exporter to Tempo |
+| tempo | Distributed trace storage and query API |
+| prometheus | Metrics scraping and alert-rule evaluation |
+| grafana | Metrics and trace exploration and dashboards |
 
 ### Network Architecture
 
@@ -1014,11 +1025,12 @@ Potential future improvements:
 - Production TLS and deployment hardening.
 
 ### Infrastructure and Operations
-- Add an OpenTelemetry SDK and OTLP span exporter/collector integration.
-- Implement and expose HTTP/application metrics, then load the Prometheus alert rules.
-- Health and readiness endpoints.
-- Automated container image publishing.
-- Deployment automation.
+- Improve W3C trace-context extraction and propagation so inbound `traceparent` values correlate with OpenTelemetry trace IDs.
+- Move HTTP span creation to the start of request handling and instrument the complete request lifecycle.
+- Add spans for database and other important internal operations.
+- Expand authentication metrics beyond login success and invalid-credential failure.
+- Add automated container image publishing.
+- Add deployment automation.
 
 ---
 
@@ -1040,9 +1052,12 @@ The repository currently implements:
 - OpenAPI and Swagger UI.
 - GitHub Actions CI.
 - Structured JSON application logging and request correlation.
-- W3C trace-context validation and propagation (without OTLP span export).
+- W3C `traceparent` validation and response propagation, alongside an initial OpenTelemetry OTLP/gRPC span-export pipeline (full context correlation and request-lifecycle instrumentation remain future work).
+- Prometheus HTTP request counters and latency histograms, plus login success/failure counters.
+- OpenTelemetry Collector and Tempo trace pipeline.
+- Grafana dashboards with provisioned Prometheus and Tempo data sources.
+- Prometheus alert rules for HTTP 5xx rate, p95 latency, and authentication-failure spikes.
 - SHA-256 hash-chained PostgreSQL audit storage for registration/login events.
-- Prometheus alert-rule templates (without a configured metrics exporter).
 
 ---
 
