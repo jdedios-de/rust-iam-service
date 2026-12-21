@@ -1,7 +1,7 @@
 use opentelemetry::{global, trace::TracerProvider as _};
 use opentelemetry_otlp::SpanExporter;
-use opentelemetry_sdk::{propagation::TraceContextPropagator, Resource};
 use opentelemetry_sdk::trace::SdkTracerProvider;
+use opentelemetry_sdk::{Resource, propagation::TraceContextPropagator};
 use rust_iam_service::bootstrap::{build_app, config::AppConfig};
 use rust_iam_service::interfaces::http::build_rocket;
 use tracing_subscriber::{EnvFilter, layer::SubscriberExt, util::SubscriberInitExt};

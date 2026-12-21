@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use opentelemetry::{
     Context,
-    propagation::{Extractor, Injector, TextMapPropagator},
+    propagation::{Extractor, Injector},
     trace::TraceContextExt,
 };
 use rocket::{
@@ -145,7 +145,7 @@ impl Fairing for ObservabilityFairing {
         );
 
         if context.otel_context.span().span_context().is_valid() {
-            span.set_parent(context.otel_context);
+            let _ = span.set_parent(context.otel_context);
         }
 
         let mut injector = HeaderInjector::default();
@@ -198,7 +198,8 @@ mod tests {
         };
 
         let context = propagator.extract(&extractor);
-        let span_context = context.span().span_context();
+        let span = context.span();
+        let span_context = span.span_context();
 
         assert!(span_context.is_valid());
         assert_eq!(
