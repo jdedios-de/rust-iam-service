@@ -155,7 +155,11 @@ impl IdentityRepository for PostgresIdentityRepository {
 
         span.record(
             "outcome",
-            if query_result.is_ok() { "success" } else { "error" },
+            if query_result.is_ok() {
+                "success"
+            } else {
+                "error"
+            },
         );
 
         let row = query_result.map_err(|_| IdentityRepositoryError::Persistence)?;

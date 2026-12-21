@@ -122,7 +122,11 @@ impl RefreshTokenRepository for PostgresRefreshTokenRepository {
 
         span.record(
             "outcome",
-            if query_result.is_ok() { "success" } else { "error" },
+            if query_result.is_ok() {
+                "success"
+            } else {
+                "error"
+            },
         );
 
         query_result.map_err(map_write_error)?;

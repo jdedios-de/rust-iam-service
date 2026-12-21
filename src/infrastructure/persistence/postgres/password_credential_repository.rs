@@ -83,7 +83,11 @@ impl PasswordCredentialRepository for PostgresPasswordCredentialRepository {
 
         span.record(
             "outcome",
-            if query_result.is_ok() { "success" } else { "error" },
+            if query_result.is_ok() {
+                "success"
+            } else {
+                "error"
+            },
         );
 
         let row = query_result.map_err(|_| PasswordCredentialRepositoryError::Persistence)?;
