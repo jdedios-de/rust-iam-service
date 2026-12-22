@@ -263,11 +263,11 @@ pub async fn login(
             Err(AuthenticateIdentityError::AuthenticationUnavailable) => {
                 metrics::record_authentication_operation("login", "unavailable");
                 Err((
-                Status::InternalServerError,
-                Json(ApiError {
-                    error: "Authentication service unavailable".to_string(),
-                }),
-            ))
+                    Status::InternalServerError,
+                    Json(ApiError {
+                        error: "Authentication service unavailable".to_string(),
+                    }),
+                ))
             }
         }
     }
