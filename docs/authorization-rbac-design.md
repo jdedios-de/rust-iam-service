@@ -305,7 +305,7 @@ A tenant ADMIN may create, view, revoke, and resend invitations for its own orga
 - Apply rate limiting to invitation acceptance.
 - Never expose tokens to logs, audit records, metrics, traces, or administrative read APIs.
 - Resending invalidates the previous token and issues a new token.
-- A resend does not extend an existing invitation's original expiry unless the operation explicitly creates a replacement invitation with a new seven-day period; the implementation must make this behavior explicit and auditable. The agreed default is to invalidate the previous token when resending.
+- Resending an existing invitation rotates the token but preserves the original expires_at timestamp; it does not extend the seven-day validity period. If the invitation has expired, an administrator must create a new invitation, which receives a new seven-day validity period. The previous token is invalidated whenever a resend or replacement occurs.
 
 An expired invitation is not revived by email retry or manual outbox retry. An administrator must create a replacement invitation.
 
@@ -459,7 +459,7 @@ The following details remain open and must be resolved before the relevant imple
 3. Exact identity fields visible to tenant ADMINs and platform administrators.
 4. Exact permission catalogue and role-permission seed matrix.
 5. Organization status behavior and who may suspend an entire organization.
-6. Invitation resend semantics for expiry: whether resend creates a replacement invitation with a fresh seven-day window or is permitted only while the original invitation remains valid. The prior token must always be invalidated.
+6. Resend must preserve the original invitation expiry; creating a new invitation after expiry starts a new seven-day period.
 7. SMTP sender/domain verification, production secrets management, and provider account setup.
 8. Outbox encryption/key rotation and payload-erasure implementation details.
 9. Exact retry limits, backoff parameters, worker polling interval, and stale-lease timeout.
