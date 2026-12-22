@@ -16,6 +16,7 @@ use crate::application::use_cases::{
     authenticate_identity::{AuthenticateIdentity, AuthenticationTokenDependencies},
     change_password::ChangePassword,
     logout_identity::LogoutIdentity,
+    manage_membership::ManageMembership,
     refresh_identity::RefreshIdentity,
     register_identity::RegisterIdentity,
 };
@@ -23,6 +24,7 @@ use crate::infrastructure::{
     audit_log::AuditLogger,
     persistence::postgres::{
         authorization_repository::PostgresAuthorizationRepository,
+        membership_administration_repository::PostgresMembershipAdministrationRepository,
         refresh_token_repository::PostgresRefreshTokenRepository,
     },
     security::{
@@ -40,14 +42,12 @@ pub struct AppComponents {
 }
 
 pub async fn build_app(_config: AppConfig) -> Result<AppComponents, Box<dyn std::error::Error>> {
-    // Configuration
     dotenvy::dotenv().ok();
 
     let database_url = _config.database_url.clone();
     let jwt_secret = _config.jwt_secret.clone();
     let jwt_expiration_minutes = _config.jwt_expiration_minutes;
     let jwt_issuer = _config.jwt_issuer.clone();
-
     let redis_url = _config.redis_url.clone();
 
     if jwt_expiration_minutes <= 0 {
@@ -55,29 +55,20 @@ pub async fn build_app(_config: AppConfig) -> Result<AppComponents, Box<dyn std:
     }
 
     let refresh_token_lifetime = Duration::days(7);
-
-    // Database
     let pool = database::initialize(&database_url).await?;
-
-    // PgPool is cheap to clone (internally Arc), so repositories can share it.
     let repositories = repositories::build(pool.clone());
-
-    // Zero-sized types – constructing multiple times is fine and clear.
     let password_hasher = Argon2PasswordHasher;
 
     let token_issuer_for_auth =
         JwtTokenIssuer::new(&jwt_secret, jwt_issuer.clone(), jwt_expiration_minutes);
     let token_issuer_for_refresh =
         JwtTokenIssuer::new(&jwt_secret, jwt_issuer.clone(), jwt_expiration_minutes);
-
     let token_verifier = Arc::new(JwtTokenVerifier::new(&jwt_secret, jwt_issuer));
 
-    // Dummy password hash for login timing mitigation
     let dummy_password = generate_random_secret();
     let dummy_password_hash = password_hasher.hash(&dummy_password).await?;
     drop(dummy_password);
 
-    // Use cases
     let register_identity = Arc::new(RegisterIdentity::new(
         repositories.registration,
         Argon2PasswordHasher,
@@ -115,6 +106,10 @@ pub async fn build_app(_config: AppConfig) -> Result<AppComponents, Box<dyn std:
         repositories.refresh_tokens,
     ));
 
+    let manage_membership = Arc::new(ManageMembership::new(
+        PostgresMembershipAdministrationRepository::new(pool.clone()),
+    ));
+
     let database = pool.clone();
     let state = AppState {
         authorization_repository: Arc::new(PostgresAuthorizationRepository::new(pool.clone())),
@@ -123,11 +118,11 @@ pub async fn build_app(_config: AppConfig) -> Result<AppComponents, Box<dyn std:
         refresh_identity,
         logout_identity,
         change_password,
+        manage_membership,
         token_verifier,
         audit_logger: Arc::new(AuditLogger::new(pool)),
     };
 
-    // Rate limiter
     let rate_limiter = rate_limiter::build(&redis_url).await?;
 
     Ok(AppComponents {
