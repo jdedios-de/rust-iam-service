@@ -46,6 +46,23 @@ pub struct ApiError {
     pub error: String,
 }
 
+async fn record_auth_audit_event(
+    state: &AppState,
+    event_type: &str,
+    actor_id: Option<uuid::Uuid>,
+    subject_id: Option<uuid::Uuid>,
+    request_id: &str,
+    details: serde_json::Value,
+) {
+    if let Err(error) = state
+        .audit_logger
+        .record(event_type, actor_id, subject_id, Some(request_id), details)
+        .await
+    {
+        tracing::error!(%error, event_type, "failed to persist authentication audit event");
+    }
+}
+
 #[utoipa::path(
     post,
     path = "/api/v1/auth/register",
@@ -405,14 +422,23 @@ pub async fn refresh(
     trace_span: RequestTraceSpan,
     request: Json<RefreshTokenRequest>,
 ) -> Result<Json<RefreshTokenResponse>, (Status, Json<ApiError>)> {
+    let request_id = trace_span.request_id.clone();
     async move {
         let command = RefreshIdentityCommand {
             refresh_token: request.refresh_token.clone(),
         };
-
         match state.refresh_identity.execute(command).await {
             Ok(result) => {
                 metrics::record_authentication_operation("refresh", "success");
+                record_auth_audit_event(
+                    state,
+                    "identity.refresh.succeeded",
+                    Some(result.identity_id),
+                    Some(result.identity_id),
+                    &request_id,
+                    serde_json::json!({"outcome": "success"}),
+                )
+                .await;
                 Ok(Json(RefreshTokenResponse {
                     identity_id: result.identity_id,
                     user_id: result.user_id,
@@ -421,9 +447,17 @@ pub async fn refresh(
                     token_type: "Bearer".to_string(),
                 }))
             }
-
             Err(RefreshIdentityError::InvalidRefreshToken) => {
                 metrics::record_authentication_operation("refresh", "invalid_refresh_token");
+                record_auth_audit_event(
+                    state,
+                    "identity.refresh.failed",
+                    None,
+                    None,
+                    &request_id,
+                    serde_json::json!({"reason": "invalid_refresh_token"}),
+                )
+                .await;
                 Err((
                     Status::Unauthorized,
                     Json(ApiError {
@@ -431,9 +465,19 @@ pub async fn refresh(
                     }),
                 ))
             }
-
             Err(RefreshIdentityError::TokenReuseDetected) => {
                 metrics::record_authentication_operation("refresh", "token_reuse_detected");
+                record_auth_audit_event(
+                    state,
+                    "identity.refresh_token.reuse_detected",
+                    None,
+                    None,
+                    &request_id,
+                    serde_json::json!({
+                        "reason": "token_reuse_detected", "token_family_revoked": true
+                    }),
+                )
+                .await;
                 Err((
                     Status::Unauthorized,
                     Json(ApiError {
@@ -442,9 +486,17 @@ pub async fn refresh(
                     }),
                 ))
             }
-
             Err(RefreshIdentityError::AuthenticationUnavailable) => {
                 metrics::record_authentication_operation("refresh", "unavailable");
+                record_auth_audit_event(
+                    state,
+                    "identity.refresh.failed",
+                    None,
+                    None,
+                    &request_id,
+                    serde_json::json!({"reason": "unavailable"}),
+                )
+                .await;
                 Err((
                     Status::InternalServerError,
                     Json(ApiError {
@@ -479,18 +531,38 @@ pub async fn logout(
     trace_span: RequestTraceSpan,
     request: Json<RefreshTokenRequest>,
 ) -> Result<Status, (Status, Json<ApiError>)> {
+    let request_id = trace_span.request_id.clone();
     async move {
         let command = LogoutIdentityCommand {
             refresh_token: request.refresh_token.clone(),
         };
-
         match state.logout_identity.execute(command).await {
             Ok(()) => {
                 metrics::record_authentication_operation("logout", "success");
+                record_auth_audit_event(
+                    state,
+                    "identity.logout.succeeded",
+                    None,
+                    None,
+                    &request_id,
+                    serde_json::json!({
+                        "outcome": "success", "refresh_token_revocation_processed": true
+                    }),
+                )
+                .await;
                 Ok(Status::NoContent)
             }
             Err(LogoutIdentityError::ServiceUnavailable) => {
                 metrics::record_authentication_operation("logout", "unavailable");
+                record_auth_audit_event(
+                    state,
+                    "identity.logout.failed",
+                    None,
+                    None,
+                    &request_id,
+                    serde_json::json!({"reason": "unavailable"}),
+                )
+                .await;
                 Err((
                     Status::InternalServerError,
                     Json(ApiError {
@@ -529,54 +601,123 @@ pub async fn logout(
 pub async fn change_password(
     state: &State<AppState>,
     authorization: AuthorizationToken,
+    trace_span: RequestTraceSpan,
     request: Json<ChangePasswordRequest>,
 ) -> Result<Status, (Status, Json<ApiError>)> {
-    let token = authorization.0.as_deref().ok_or_else(|| {
-        (
-            Status::Unauthorized,
-            Json(ApiError {
-                error: "Missing or invalid authorization header".to_string(),
-            }),
-        )
-    })?;
-
-    let verified = state.token_verifier.verify(token).map_err(|_| {
-        (
-            Status::Unauthorized,
-            Json(ApiError {
-                error: "Invalid or expired access token".to_string(),
-            }),
-        )
-    })?;
-
-    let command = ChangePasswordCommand {
-        identity_id: verified.identity_id,
-        current_password: request.current_password.clone(),
-        new_password: request.new_password.clone(),
-    };
-
-    match state.change_password.execute(command).await {
-        Ok(()) => Ok(Status::NoContent),
-
-        Err(ChangePasswordError::InvalidCurrentPassword) => Err((
-            Status::Unauthorized,
-            Json(ApiError {
-                error: "Current password is incorrect".to_string(),
-            }),
-        )),
-
-        Err(ChangePasswordError::InvalidPassword) => Err((
-            Status::BadRequest,
-            Json(ApiError {
-                error: "New password must contain at least 12 characters".to_string(),
-            }),
-        )),
-
-        Err(ChangePasswordError::ServiceUnavailable) => Err((
-            Status::ServiceUnavailable,
-            Json(ApiError {
-                error: "Password change service unavailable".to_string(),
-            }),
-        )),
+    let request_id = trace_span.request_id.clone();
+    async move {
+        let token = match authorization.0.as_deref() {
+            Some(token) => token,
+            None => {
+                record_auth_audit_event(
+                    state,
+                    "identity.password.change_failed",
+                    None,
+                    None,
+                    &request_id,
+                    serde_json::json!({"reason": "missing_access_token"}),
+                )
+                .await;
+                return Err((
+                    Status::Unauthorized,
+                    Json(ApiError {
+                        error: "Missing or invalid authorization header".to_string(),
+                    }),
+                ));
+            }
+        };
+        let verified = match state.token_verifier.verify(token) {
+            Ok(verified) => verified,
+            Err(_) => {
+                record_auth_audit_event(
+                    state,
+                    "identity.password.change_failed",
+                    None,
+                    None,
+                    &request_id,
+                    serde_json::json!({"reason": "invalid_access_token"}),
+                )
+                .await;
+                return Err((
+                    Status::Unauthorized,
+                    Json(ApiError {
+                        error: "Invalid or expired access token".to_string(),
+                    }),
+                ));
+            }
+        };
+        let identity_id = verified.identity_id;
+        let command = ChangePasswordCommand {
+            identity_id,
+            current_password: request.current_password.clone(),
+            new_password: request.new_password.clone(),
+        };
+        match state.change_password.execute(command).await {
+            Ok(()) => {
+                record_auth_audit_event(
+                    state,
+                    "identity.password.changed",
+                    Some(identity_id),
+                    Some(identity_id),
+                    &request_id,
+                    serde_json::json!({"outcome": "success", "refresh_tokens_revoked": true}),
+                )
+                .await;
+                Ok(Status::NoContent)
+            }
+            Err(ChangePasswordError::InvalidCurrentPassword) => {
+                record_auth_audit_event(
+                    state,
+                    "identity.password.change_failed",
+                    Some(identity_id),
+                    Some(identity_id),
+                    &request_id,
+                    serde_json::json!({"reason": "invalid_current_password"}),
+                )
+                .await;
+                Err((
+                    Status::Unauthorized,
+                    Json(ApiError {
+                        error: "Current password is incorrect".to_string(),
+                    }),
+                ))
+            }
+            Err(ChangePasswordError::InvalidPassword) => {
+                record_auth_audit_event(
+                    state,
+                    "identity.password.change_failed",
+                    Some(identity_id),
+                    Some(identity_id),
+                    &request_id,
+                    serde_json::json!({"reason": "invalid_password"}),
+                )
+                .await;
+                Err((
+                    Status::BadRequest,
+                    Json(ApiError {
+                        error: "New password must contain at least 12 characters".to_string(),
+                    }),
+                ))
+            }
+            Err(ChangePasswordError::ServiceUnavailable) => {
+                record_auth_audit_event(
+                    state,
+                    "identity.password.change_failed",
+                    Some(identity_id),
+                    Some(identity_id),
+                    &request_id,
+                    serde_json::json!({"reason": "unavailable"}),
+                )
+                .await;
+                Err((
+                    Status::ServiceUnavailable,
+                    Json(ApiError {
+                        error: "Password change service unavailable".to_string(),
+                    }),
+                ))
+            }
+        }
     }
+    .instrument(trace_span.span)
+    .await
 }
