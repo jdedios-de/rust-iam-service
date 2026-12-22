@@ -216,7 +216,6 @@ impl MembershipAdministrationRepository for PostgresMembershipAdministrationRepo
                           FROM identity_roles admin_ir
                           JOIN roles admin_role ON admin_role.id = admin_ir.role_id
                           WHERE admin_ir.identity_id = io.identity_id
-                            AND admin_ir.organization_id = io.organization_id
                             AND admin_ir.revoked_at IS NULL
                             AND admin_role.code = 'ADMIN'
                       )
@@ -372,7 +371,7 @@ impl MembershipAdministrationRepository for PostgresMembershipAdministrationRepo
                 .map_err(|_| MembershipAdministrationError::Persistence)?;
             }
 
-            sqlx::query(
+            let user_role = sqlx::query(
                 r#"INSERT INTO identity_roles (identity_id, organization_id, role_id)
                    SELECT $1, $2, id FROM roles WHERE code = 'USER'
                    ON CONFLICT (identity_id, organization_id, role_id)
@@ -383,6 +382,9 @@ impl MembershipAdministrationRepository for PostgresMembershipAdministrationRepo
             .execute(&mut *tx)
             .await
             .map_err(|_| MembershipAdministrationError::Persistence)?;
+            if old_status.is_none() && user_role.rows_affected() != 1 {
+                return Err(MembershipAdministrationError::Persistence);
+            }
         } else {
             if old_status.is_none() {
                 return Err(MembershipAdministrationError::NotFound);
