@@ -128,13 +128,13 @@ async fn append_audit_event(
     details: serde_json::Value,
 ) -> Result<(), MembershipAdministrationError> {
     sqlx::query_scalar::<_, uuid::Uuid>(
-        "SELECT append_security_audit_event($1, $2, $3, $4, $5, $6)",
+        "SELECT append_security_audit_event($1, $2, $3, $4, $5::inet, $6)",
     )
     .bind(event_type)
     .bind(actor_id)
     .bind(target_id)
     .bind(request_id)
-    .bind(client_ip)
+    .bind(client_ip.map(|ip| ip.to_string()))
     .bind(details)
     .fetch_one(&mut **tx)
     .await
