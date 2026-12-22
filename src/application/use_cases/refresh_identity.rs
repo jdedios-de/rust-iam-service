@@ -1,5 +1,6 @@
 use chrono::{Duration, Utc};
 use thiserror::Error;
+use tracing::{Instrument, info_span};
 use uuid::Uuid;
 
 use crate::application::ports::{
@@ -70,6 +71,22 @@ where
         &self,
         command: RefreshIdentityCommand,
     ) -> Result<RefreshIdentityResult, RefreshIdentityError> {
+        let span = info_span!("refresh_identity", outcome = tracing::field::Empty);
+        let result = self.execute_inner(command).instrument(span.clone()).await;
+        let outcome = match &result {
+            Ok(_) => "success",
+            Err(RefreshIdentityError::InvalidRefreshToken) => "invalid_refresh_token",
+            Err(RefreshIdentityError::TokenReuseDetected) => "token_reuse_detected",
+            Err(RefreshIdentityError::AuthenticationUnavailable) => "unavailable",
+        };
+        span.record("outcome", outcome);
+        result
+    }
+
+    async fn execute_inner(
+        &self,
+        command: RefreshIdentityCommand,
+    ) -> Result<RefreshIdentityResult, RefreshIdentityError> {
         if self.refresh_token_lifetime <= Duration::zero() {
             return Err(RefreshIdentityError::AuthenticationUnavailable);
         }
@@ -77,10 +94,21 @@ where
         // Hash the presented secret. Never persist or log the raw token.
         let old_token_hash = self.refresh_token_generator.hash(&command.refresh_token);
 
-        let old_token = self
+        let lookup_span = info_span!("refresh_token.lookup", outcome = tracing::field::Empty);
+        let lookup_result = self
             .refresh_token_repository
             .find_by_hash(&old_token_hash)
-            .await
+            .instrument(lookup_span.clone())
+            .await;
+        lookup_span.record(
+            "outcome",
+            if lookup_result.is_ok() {
+                "success"
+            } else {
+                "error"
+            },
+        );
+        let old_token = lookup_result
             .map_err(map_refresh_repository_error)?
             .ok_or(RefreshIdentityError::InvalidRefreshToken)?;
 
@@ -88,10 +116,21 @@ where
             return Err(RefreshIdentityError::InvalidRefreshToken);
         }
 
-        let identity = self
+        let identity_span = info_span!("identity.lookup", outcome = tracing::field::Empty);
+        let identity_result = self
             .identity_repository
             .find_by_id(&old_token.identity_id())
-            .await
+            .instrument(identity_span.clone())
+            .await;
+        identity_span.record(
+            "outcome",
+            if identity_result.is_ok() {
+                "success"
+            } else {
+                "error"
+            },
+        );
+        let identity = identity_result
             .map_err(map_identity_error)?
             .ok_or(RefreshIdentityError::InvalidRefreshToken)?;
 
@@ -99,10 +138,17 @@ where
             return Err(RefreshIdentityError::InvalidRefreshToken);
         }
 
-        let generated = self
-            .refresh_token_generator
-            .generate()
-            .map_err(map_generation_error)?;
+        let generate_span = info_span!("refresh_token.generate", outcome = tracing::field::Empty);
+        let generate_result = generate_span.in_scope(|| self.refresh_token_generator.generate());
+        generate_span.record(
+            "outcome",
+            if generate_result.is_ok() {
+                "success"
+            } else {
+                "error"
+            },
+        );
+        let generated = generate_result.map_err(map_generation_error)?;
 
         let new_token = RefreshToken::new(
             identity.id(),
@@ -117,16 +163,35 @@ where
 
         // Generate the access JWT before rotation. It is not returned unless
         // the repository successfully commits the rotation.
-        let access_token = self
-            .token_issuer
-            .issue(identity_id, user_id)
-            .map_err(map_token_error)?;
+        let access_span = info_span!("access_token.generate", outcome = tracing::field::Empty);
+        let access_result = access_span.in_scope(|| self.token_issuer.issue(identity_id, user_id));
+        access_span.record(
+            "outcome",
+            if access_result.is_ok() {
+                "success"
+            } else {
+                "error"
+            },
+        );
+        let access_token = access_result.map_err(map_token_error)?;
 
         // This transaction serializes concurrent attempts and detects reuse.
-        self.refresh_token_repository
+        let rotate_span = info_span!("refresh_token.rotate", outcome = tracing::field::Empty);
+        let rotate_result = self
+            .refresh_token_repository
             .rotate(&old_token_hash, &new_token)
-            .await
-            .map_err(map_refresh_repository_error)?;
+            .instrument(rotate_span.clone())
+            .await;
+        let rotate_outcome = match &rotate_result {
+            Ok(_) => "success",
+            Err(RefreshTokenRepositoryError::TokenReuseDetected) => "token_reuse_detected",
+            Err(
+                RefreshTokenRepositoryError::InvalidToken | RefreshTokenRepositoryError::NotFound,
+            ) => "invalid_token",
+            Err(_) => "error",
+        };
+        rotate_span.record("outcome", rotate_outcome);
+        rotate_result.map_err(map_refresh_repository_error)?;
 
         Ok(RefreshIdentityResult {
             identity_id,
