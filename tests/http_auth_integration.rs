@@ -170,7 +170,6 @@ async fn build_test_app_state() -> (AppState, sqlx::PgPool) {
     (state, pool)
 }
 
-
 async fn audit_request_id(pool: &sqlx::PgPool, event_type: &str, request_id: &str) -> String {
     sqlx::query_scalar(
         "SELECT request_id FROM security_audit_log WHERE event_type = $1 AND request_id = $2",
@@ -386,11 +385,10 @@ async fn http_authentication_flow_works() {
         authentication_metric_value(&client, "login", "invalid_credentials").await
             > login_invalid_before
     );
-    let audit_chain_valid: bool =
-        sqlx::query_scalar("SELECT verify_security_audit_chain()")
-            .fetch_one(&database)
-            .await
-            .expect("Audit hash-chain verification should execute");
+    let audit_chain_valid: bool = sqlx::query_scalar("SELECT verify_security_audit_chain()")
+        .fetch_one(&database)
+        .await
+        .expect("Audit hash-chain verification should execute");
     assert!(audit_chain_valid, "Audit hash chain should remain valid");
 
     // 5. Verify the valid token.
