@@ -1,8 +1,8 @@
 use thiserror::Error;
 
 use crate::application::ports::membership_administration_repository::{
-    IdentityStatusChange, MembershipAdministrationError,
-    MembershipAdministrationRepository, MembershipStatusChange,
+    IdentityStatusChange, MembershipAdministrationError, MembershipAdministrationRepository,
+    MembershipStatusChange,
 };
 
 #[derive(Debug, Error)]
@@ -68,9 +68,12 @@ fn map_error(error: MembershipAdministrationError) -> ManageMembershipError {
     match error {
         MembershipAdministrationError::NotFound => ManageMembershipError::NotFound,
         MembershipAdministrationError::Forbidden => ManageMembershipError::Forbidden,
-        MembershipAdministrationError::InvalidTransition => ManageMembershipError::InvalidTransition,
-        MembershipAdministrationError::Persistence
-        | MembershipAdministrationError::Unexpected => ManageMembershipError::Unavailable,
+        MembershipAdministrationError::InvalidTransition => {
+            ManageMembershipError::InvalidTransition
+        }
+        MembershipAdministrationError::Persistence | MembershipAdministrationError::Unexpected => {
+            ManageMembershipError::Unavailable
+        }
     }
 }
 
@@ -145,7 +148,10 @@ mod tests {
         let result = use_case.change_identity_status(identity_change("  ")).await;
 
         assert!(matches!(result, Err(ManageMembershipError::InvalidReason)));
-        assert_eq!(use_case.repository.identity_calls.load(Ordering::SeqCst), 0);
+        assert_eq!(
+            use_case.repository.identity_calls.load(Ordering::SeqCst),
+            0
+        );
     }
 
     #[tokio::test]
@@ -158,7 +164,10 @@ mod tests {
             .await;
 
         assert!(matches!(result, Err(ManageMembershipError::InvalidReason)));
-        assert_eq!(use_case.repository.membership_calls.load(Ordering::SeqCst), 0);
+        assert_eq!(
+            use_case.repository.membership_calls.load(Ordering::SeqCst),
+            0
+        );
     }
 
     #[tokio::test]
@@ -171,6 +180,9 @@ mod tests {
             .await;
 
         assert!(result.is_ok());
-        assert_eq!(use_case.repository.membership_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(
+            use_case.repository.membership_calls.load(Ordering::SeqCst),
+            1
+        );
     }
 }
