@@ -37,7 +37,8 @@ RBAC will add authorization without moving business rules into Rocket handlers o
 | Permission lookup | Read current permissions from PostgreSQL on each protected request initially |
 | Revocation | Database changes take effect on the next authorization check; do not rely on stale JWT role claims |
 | Administrative audit | Role and permission assignment changes must be audited atomically with the change |
-| Scope | Tenant-aware target architecture; v1 operates in one default organization using the same tenant-scoped schema |\n| Incident Investigator | Separate Python application; read-only evidence access through Prometheus, Tempo, sanitized logs, deployment metadata, and explicit diagnostic APIs; no direct PostgreSQL/Redis access |
+| Scope | Tenant-aware target architecture; v1 operates in one default organization using the same tenant-scoped schema |
+| Incident Investigator | Separate Python application; read-only evidence access through Prometheus, Tempo, sanitized logs, deployment metadata, and explicit diagnostic APIs; no direct PostgreSQL/Redis access |
 
 These are proposed defaults, not existing behavior.
 
@@ -257,7 +258,8 @@ For a protected endpoint, the intended flow is:
 2. Verify its signature, issuer, and expiration using the existing token-verification service.
 3. Obtain the authenticated `identity_id` from the verified token; never trust an identity ID from an unverified request field.
 4. Confirm that the identity exists and is currently `Active`. `Locked` and `Disabled` identities must not gain access merely because an access token has not expired.
-5. Resolve and validate the requested organization context; confirm the organization and the identity's membership are active.\n6. Load the identity's current tenant role/permission set for that organization from PostgreSQL. For platform-only operations, separately verify an active `platform_administrators` grant. 
+5. Resolve and validate the requested organization context; confirm the organization and the identity's membership are active.
+6. Load the identity's current tenant role/permission set for that organization from PostgreSQL. For platform-only operations, separately verify an active `platform_administrators` grant. 
 7. Check the permission required by the endpoint. For platform-only operations, require the corresponding active platform grant.
 8. For self-service operations, separately enforce that the target identity is the authenticated identity.
 9. Execute the application use case.
@@ -405,8 +407,9 @@ Each PR should include focused tests and pass the repository CI checks: formatti
 
 The following questions should be resolved during design review:
 
-1. **Tenant model and initial rollout:** accepted — use tenant-scoped membership and roles, initially with one default organization.\n2. **Incident Investigator boundary:** accepted — a separate Python application with read-only access to approved observability/diagnostic sources; no direct PostgreSQL or Redis access.
-2. **ADMIN status authority:** confirm that ADMIN may lock, disable, and reactivate identities, but may not manage roles.
+1. **Tenant model and initial rollout:** accepted — use tenant-scoped membership and roles, initially with one default organization.
+2. **Incident Investigator boundary:** accepted — a separate Python application with read-only access to approved observability/diagnostic sources; no direct PostgreSQL or Redis access.
+3. **ADMIN status authority:** confirm that ADMIN may lock, disable, and reactivate identities, but may not manage roles.
 4. **Platform `SUPER_ADMIN` bootstrap:** choose the exact operational mechanism and operator authorization.
 5. **Profile fields:** define which fields `identity:update:self` may change; email changes need their own verification/security flow.
 6. **Administrative visibility:** define which identity fields ADMIN may read and ensure credentials and token material are never exposed.
