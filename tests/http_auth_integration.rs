@@ -43,6 +43,8 @@ use rust_iam_service::application::ports::auth_rate_limiter::{
     AuthRateLimitScope, AuthRateLimiter, AuthRateLimiterError,
 };
 
+static AUTH_METRICS_TEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 struct AllowAllRateLimiter;
 
 #[async_trait]
@@ -168,8 +170,39 @@ async fn build_test_app_state() -> (AppState, sqlx::PgPool) {
     (state, pool)
 }
 
+async fn authentication_metric_value(client: &Client, operation: &str, outcome: &str) -> u64 {
+    let response = client.get("/metrics").dispatch().await;
+    assert_eq!(
+        response.status(),
+        Status::Ok,
+        "Metrics endpoint should respond"
+    );
+
+    let body = response
+        .into_string()
+        .await
+        .expect("Metrics response should contain a body");
+    let service_label = "service_name=\"rust-iam-service\"";
+    let operation_label = format!("operation=\"{operation}\"");
+    let outcome_label = format!("outcome=\"{outcome}\"");
+
+    body.lines()
+        .find(|line| {
+            line.starts_with("iam_authentication_operations_total{")
+                && line.contains(service_label)
+                && line.contains(&operation_label)
+                && line.contains(&outcome_label)
+        })
+        .and_then(|line| line.split_whitespace().last())
+        .and_then(|value| value.parse::<u64>().ok())
+        .unwrap_or_else(|| {
+            panic!("Missing authentication metric for operation={operation}, outcome={outcome}")
+        })
+}
+
 #[tokio::test]
 async fn http_authentication_flow_works() {
+    let _metrics_test_guard = AUTH_METRICS_TEST_LOCK.lock().await;
     let (state, database) = build_test_app_state().await;
 
     let rate_limiter: Arc<dyn AuthRateLimiter> = Arc::new(AllowAllRateLimiter);
@@ -183,6 +216,7 @@ async fn http_authentication_flow_works() {
         .expect("Could not create Rocket test client");
 
     // 1. Register an identity.
+    let register_success_before = authentication_metric_value(&client, "register", "success").await;
     let user_id = Uuid::new_v4();
     let email = format!("http-test-{}@example.com", Uuid::new_v4());
     let password = "StrongPassword123!";
@@ -207,8 +241,13 @@ async fn http_authentication_flow_works() {
         Status::Ok,
         "Registration should succeed"
     );
+    assert!(
+        authentication_metric_value(&client, "register", "success").await > register_success_before
+    );
 
     // 2. Duplicate registration should fail.
+    let register_duplicate_before =
+        authentication_metric_value(&client, "register", "already_exists").await;
     let duplicate_response = client
         .post("/api/v1/auth/register")
         .remote(TEST_REMOTE)
@@ -229,8 +268,13 @@ async fn http_authentication_flow_works() {
         Status::Conflict,
         "Duplicate registration should return 409"
     );
+    assert!(
+        authentication_metric_value(&client, "register", "already_exists").await
+            > register_duplicate_before
+    );
 
     // 3. Login with correct credentials.
+    let login_success_before = authentication_metric_value(&client, "login", "success").await;
     let login_response = client
         .post("/api/v1/auth/login")
         .remote(TEST_REMOTE)
@@ -246,6 +290,7 @@ async fn http_authentication_flow_works() {
         .await;
 
     assert_eq!(login_response.status(), Status::Ok, "Login should succeed");
+    assert!(authentication_metric_value(&client, "login", "success").await > login_success_before);
 
     let login_body: Value = serde_json::from_str(
         &login_response
@@ -272,6 +317,8 @@ async fn http_authentication_flow_works() {
     assert_eq!(login_body["user_id"], user_id.to_string());
 
     // 4. Login with incorrect password should fail.
+    let login_invalid_before =
+        authentication_metric_value(&client, "login", "invalid_credentials").await;
     let invalid_login_response = client
         .post("/api/v1/auth/login")
         .remote(TEST_REMOTE)
@@ -290,6 +337,10 @@ async fn http_authentication_flow_works() {
         invalid_login_response.status(),
         Status::Unauthorized,
         "Incorrect password should return 401"
+    );
+    assert!(
+        authentication_metric_value(&client, "login", "invalid_credentials").await
+            > login_invalid_before
     );
 
     // 5. Verify the valid token.
@@ -331,6 +382,7 @@ async fn http_authentication_flow_works() {
     assert_eq!(invalid_token_response.status(), Status::Unauthorized);
 
     // 8. Refresh the tokens.
+    let refresh_success_before = authentication_metric_value(&client, "refresh", "success").await;
     let refresh_response = client
         .post("/api/v1/auth/refresh")
         .header(ContentType::JSON)
@@ -347,6 +399,9 @@ async fn http_authentication_flow_works() {
         refresh_response.status(),
         Status::Ok,
         "Refresh should succeed"
+    );
+    assert!(
+        authentication_metric_value(&client, "refresh", "success").await > refresh_success_before
     );
 
     let refresh_body: Value = serde_json::from_str(
@@ -388,6 +443,7 @@ async fn http_authentication_flow_works() {
     );
 
     // 10. Log out and revoke the newly issued refresh token.
+    let logout_success_before = authentication_metric_value(&client, "logout", "success").await;
     let logout_response = client
         .post("/api/v1/auth/logout")
         .header(ContentType::JSON)
@@ -405,8 +461,13 @@ async fn http_authentication_flow_works() {
         Status::NoContent,
         "Logout should succeed"
     );
+    assert!(
+        authentication_metric_value(&client, "logout", "success").await > logout_success_before
+    );
 
     // 11. The logged-out refresh token must no longer work.
+    let invalid_refresh_before =
+        authentication_metric_value(&client, "refresh", "invalid_refresh_token").await;
     let logged_out_refresh_response = client
         .post("/api/v1/auth/refresh")
         .header(ContentType::JSON)
@@ -424,8 +485,14 @@ async fn http_authentication_flow_works() {
         Status::Unauthorized,
         "A logged-out refresh token should be rejected"
     );
+    assert!(
+        authentication_metric_value(&client, "refresh", "invalid_refresh_token").await
+            > invalid_refresh_before
+    );
 
     // 12. Reusing the original refresh token should be rejected.
+    let token_reuse_before =
+        authentication_metric_value(&client, "refresh", "token_reuse_detected").await;
     let reuse_response = client
         .post("/api/v1/auth/refresh")
         .header(ContentType::JSON)
@@ -442,6 +509,10 @@ async fn http_authentication_flow_works() {
         reuse_response.status(),
         Status::Unauthorized,
         "Reusing an old refresh token should return 401"
+    );
+    assert!(
+        authentication_metric_value(&client, "refresh", "token_reuse_detected").await
+            > token_reuse_before
     );
 
     // 13. The reuse detection should revoke the entire token family.
@@ -590,6 +661,7 @@ async fn http_authentication_flow_works() {
 
 #[tokio::test]
 async fn login_ignores_spoofed_forwarded_ip_from_untrusted_client() {
+    let _metrics_test_guard = AUTH_METRICS_TEST_LOCK.lock().await;
     dotenvy::from_filename(".env.test").expect("Could not load .env.test");
 
     // Build the recording rate limiter.
