@@ -10,6 +10,8 @@ use uuid::Uuid;
 
 const TEST_REMOTE: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 8000);
 
+static AUTH_METRICS_TEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 use rust_iam_service::application::ports::password_hasher::PasswordHasher;
 
 use rust_iam_service::{
@@ -193,6 +195,7 @@ async fn authentication_metric_value(
 
 #[tokio::test]
 async fn http_authentication_flow_works() {
+    let _metrics_test_guard = AUTH_METRICS_TEST_LOCK.lock().await;
     let (state, database) = build_test_app_state().await;
 
     let rate_limiter: Arc<dyn AuthRateLimiter> = Arc::new(AllowAllRateLimiter);
@@ -629,6 +632,7 @@ async fn http_authentication_flow_works() {
 
 #[tokio::test]
 async fn login_ignores_spoofed_forwarded_ip_from_untrusted_client() {
+    let _metrics_test_guard = AUTH_METRICS_TEST_LOCK.lock().await;
     dotenvy::from_filename(".env.test").expect("Could not load .env.test");
 
     // Build the recording rate limiter.
