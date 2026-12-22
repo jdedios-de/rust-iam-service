@@ -653,6 +653,33 @@ async fn http_authentication_flow_works() {
     assert_eq!(change_password_response.status(), Status::NoContent, "Password change should succeed");
     assert!(audit_event_exists(&database, "identity.password.changed", &password_change_request_id).await);
 
+    // A failed password change is also audited without storing either password.
+    let failed_password_change_request_id = format!("password-change-failed-{}", Uuid::new_v4());
+    let failed_password_change_response = client
+        .post("/api/v1/auth/change-password")
+        .header(Header::new("x-request-id", failed_password_change_request_id.clone()))
+        .header(ContentType::JSON)
+        .header(Header::new(
+            "Authorization",
+            format!("Bearer {}", password_change_access_token),
+        ))
+        .body(
+            json!({
+                "current_password": "IncorrectCurrentPassword123!",
+                "new_password": "AnotherStrongPassword789!"
+            })
+            .to_string(),
+        )
+        .dispatch()
+        .await;
+
+    assert_eq!(failed_password_change_response.status(), Status::Unauthorized);
+    assert!(audit_event_exists(
+        &database,
+        "identity.password.change_failed",
+        &failed_password_change_request_id
+    ).await);
+
     // 16. The refresh token issued before the password change must be rejected.
     let revoked_refresh_response = client
         .post("/api/v1/auth/refresh")
@@ -713,6 +740,12 @@ async fn http_authentication_flow_works() {
         Status::Ok,
         "New password should work"
     );
+
+    let audit_chain_valid: bool = sqlx::query_scalar("SELECT verify_security_audit_chain()")
+        .fetch_one(&database)
+        .await
+        .expect("Audit hash-chain verification should execute");
+    assert!(audit_chain_valid, "Audit hash chain should remain valid after authentication events");
 }
 
 #[tokio::test]
