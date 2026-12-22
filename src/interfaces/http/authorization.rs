@@ -124,3 +124,53 @@ impl<'r> FromRequest<'r> for TenantAuthorization {
         }
     }
 }
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::value_objects::authorization::RoleCode;
+
+    fn tenant_authorization(permissions: Vec<PermissionCode>) -> TenantAuthorization {
+        TenantAuthorization {
+            principal: AuthorizationPrincipal::new(
+                IdentityId::generate(),
+                OrganizationId::generate(),
+                vec![RoleCode::User],
+                permissions,
+            ),
+        }
+    }
+
+    #[test]
+    fn allows_a_permission_loaded_for_the_tenant() {
+        let authorization =
+            tenant_authorization(vec![PermissionCode::IdentityReadSelf]);
+
+        assert_eq!(
+            authorization.require(PermissionCode::IdentityReadSelf),
+            Ok(())
+        );
+    }
+
+    #[test]
+    fn denies_a_tenant_permission_not_granted_to_the_principal() {
+        let authorization = tenant_authorization(vec![]);
+
+        assert_eq!(
+            authorization.require(PermissionCode::IdentityReadAny),
+            Err(Status::Forbidden)
+        );
+    }
+
+    #[test]
+    fn tenant_guard_never_accepts_platform_permissions() {
+        let authorization =
+            tenant_authorization(vec![PermissionCode::RoleAssign]);
+
+        assert_eq!(
+            authorization.require(PermissionCode::RoleAssign),
+            Err(Status::Forbidden)
+        );
+    }
+}
