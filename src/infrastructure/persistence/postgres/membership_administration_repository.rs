@@ -284,7 +284,10 @@ impl MembershipAdministrationRepository for PostgresMembershipAdministrationRepo
         &self,
         change: MembershipStatusChange,
     ) -> Result<(), MembershipAdministrationError> {
-        let mut tx = self.pool.begin().await
+        let mut tx = self
+            .pool
+            .begin()
+            .await
             .map_err(|_| MembershipAdministrationError::Persistence)?;
 
         authorize_administrator(
@@ -292,7 +295,8 @@ impl MembershipAdministrationRepository for PostgresMembershipAdministrationRepo
             change.actor_id.as_uuid(),
             change.organization_id.as_uuid(),
             "membership:manage",
-        ).await?;
+        )
+        .await?;
 
         let organization_active: bool = sqlx::query_scalar(
             "SELECT EXISTS (SELECT 1 FROM organizations WHERE id = $1 AND status = 'active')",
@@ -341,7 +345,9 @@ impl MembershipAdministrationRepository for PostgresMembershipAdministrationRepo
         let new_status = membership_status_str(change.new_status);
         let old_status_label = old_status.as_deref().unwrap_or("absent");
         if old_status.as_deref() == Some(new_status) {
-            tx.commit().await.map_err(|_| MembershipAdministrationError::Persistence)?;
+            tx.commit()
+                .await
+                .map_err(|_| MembershipAdministrationError::Persistence)?;
             return Ok(());
         }
 
@@ -435,7 +441,9 @@ impl MembershipAdministrationRepository for PostgresMembershipAdministrationRepo
             }),
         ).await?;
 
-        tx.commit().await.map_err(|_| MembershipAdministrationError::Persistence)?;
+        tx.commit()
+            .await
+            .map_err(|_| MembershipAdministrationError::Persistence)?;
         Ok(())
     }
 }
