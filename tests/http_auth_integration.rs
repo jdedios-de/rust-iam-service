@@ -89,8 +89,11 @@ async fn build_test_app_state() -> (AppState, sqlx::PgPool) {
     dotenvy::from_filename(".env.test").expect("Could not load .env.test");
 
     let database_url = std::env::var("DATABASE_URL").expect("DATABASE_URL must be configured");
+
     let jwt_secret = std::env::var("JWT_SECRET").expect("JWT_SECRET must be configured");
+
     let jwt_issuer = std::env::var("JWT_ISSUER").expect("JWT_ISSUER must be configured");
+
     let expiration_minutes: i64 = std::env::var("JWT_EXPIRATION_MINUTES")
         .expect("JWT_EXPIRATION_MINUTES must be configured")
         .parse()
@@ -106,13 +109,18 @@ async fn build_test_app_state() -> (AppState, sqlx::PgPool) {
         .expect("Could not run test database migrations");
 
     let registration_transaction = PostgresRegistrationTransaction::new(pool.clone());
+
     let register_identity = Arc::new(RegisterIdentity::new(
         registration_transaction,
         Argon2PasswordHasher,
     ));
+
     let identity_repository = PostgresIdentityRepository::new(pool.clone());
+
     let credential_repository = PostgresPasswordCredentialRepository::new(pool.clone());
+
     let token_issuer = JwtTokenIssuer::new(&jwt_secret, jwt_issuer.clone(), expiration_minutes);
+
     let token_verifier = Arc::new(JwtTokenVerifier::new(&jwt_secret, jwt_issuer.clone()));
 
     let dummy_password_hash = Argon2PasswordHasher
@@ -169,4 +177,698 @@ async fn build_test_app_state() -> (AppState, sqlx::PgPool) {
     };
 
     (state, pool)
+}
+
+async fn audit_request_id(pool: &sqlx::PgPool, event_type: &str, request_id: &str) -> String {
+    sqlx::query_scalar(
+        "SELECT request_id FROM security_audit_log WHERE event_type = $1 AND request_id = $2",
+    )
+    .bind(event_type)
+    .bind(request_id)
+    .fetch_one(pool)
+    .await
+    .expect("Audit event should contain the request ID")
+}
+
+async fn audit_event_exists(pool: &sqlx::PgPool, event_type: &str, request_id: &str) -> bool {
+    sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM security_audit_log WHERE event_type = $1 AND request_id = $2)",
+    )
+    .bind(event_type)
+    .bind(request_id)
+    .fetch_one(pool)
+    .await
+    .expect("Audit event lookup should succeed")
+}
+
+async fn authentication_metric_value(client: &Client, operation: &str, outcome: &str) -> u64 {
+    let response = client.get("/metrics").dispatch().await;
+    assert_eq!(
+        response.status(),
+        Status::Ok,
+        "Metrics endpoint should respond"
+    );
+
+    let body = response
+        .into_string()
+        .await
+        .expect("Metrics response should contain a body");
+    let service_label = "service_name=\"rust-iam-service\"";
+    let operation_label = format!("operation=\"{operation}\"");
+    let outcome_label = format!("outcome=\"{outcome}\"");
+
+    body.lines()
+        .find(|line| {
+            line.starts_with("iam_authentication_operations_total{")
+                && line.contains(service_label)
+                && line.contains(&operation_label)
+                && line.contains(&outcome_label)
+        })
+        .and_then(|line| line.split_whitespace().last())
+        .and_then(|value| value.parse::<u64>().ok())
+        .unwrap_or_else(|| {
+            panic!("Missing authentication metric for operation={operation}, outcome={outcome}")
+        })
+}
+
+#[tokio::test]
+async fn http_authentication_flow_works() {
+    let _metrics_test_guard = AUTH_METRICS_TEST_LOCK.lock().await;
+    let (state, database) = build_test_app_state().await;
+
+    let rate_limiter: Arc<dyn AuthRateLimiter> = Arc::new(AllowAllRateLimiter);
+
+    let client_ip_config = build_client_ip_config(&[]).expect("valid test client IP configuration");
+
+    let rocket = build_rocket(state, rate_limiter, client_ip_config, database.clone());
+
+    let client = Client::tracked(rocket)
+        .await
+        .expect("Could not create Rocket test client");
+
+    // 1. Register an identity.
+    let register_success_before = authentication_metric_value(&client, "register", "success").await;
+    let user_id = Uuid::new_v4();
+    let email = format!("http-test-{}@example.com", Uuid::new_v4());
+    let password = "StrongPassword123!";
+
+    let registration_request_id = format!("register-{}", Uuid::new_v4());
+    let registration_response = client
+        .post("/api/v1/auth/register")
+        .remote(TEST_REMOTE)
+        .header(Header::new("x-request-id", registration_request_id.clone()))
+        .header(ContentType::JSON)
+        .body(
+            json!({
+                "user_id": user_id,
+                "email": email,
+                "password": password
+            })
+            .to_string(),
+        )
+        .dispatch()
+        .await;
+
+    assert_eq!(
+        registration_response.status(),
+        Status::Ok,
+        "Registration should succeed"
+    );
+    assert_eq!(
+        registration_response.headers().get_one("x-request-id"),
+        Some(registration_request_id.as_str())
+    );
+    assert_eq!(
+        audit_request_id(&database, "identity.registered", &registration_request_id).await,
+        registration_request_id
+    );
+    assert!(
+        authentication_metric_value(&client, "register", "success").await > register_success_before
+    );
+
+    // 2. Duplicate registration should fail.
+    let register_duplicate_before =
+        authentication_metric_value(&client, "register", "already_exists").await;
+    let duplicate_response = client
+        .post("/api/v1/auth/register")
+        .remote(TEST_REMOTE)
+        .header(ContentType::JSON)
+        .body(
+            json!({
+                "user_id": user_id,
+                "email": email,
+                "password": password
+            })
+            .to_string(),
+        )
+        .dispatch()
+        .await;
+
+    assert_eq!(
+        duplicate_response.status(),
+        Status::Conflict,
+        "Duplicate registration should return 409"
+    );
+    assert!(
+        authentication_metric_value(&client, "register", "already_exists").await
+            > register_duplicate_before
+    );
+
+    // 3. Login with correct credentials.
+    let login_success_before = authentication_metric_value(&client, "login", "success").await;
+    let login_request_id = format!("login-{}", Uuid::new_v4());
+    let login_response = client
+        .post("/api/v1/auth/login")
+        .remote(TEST_REMOTE)
+        .header(Header::new("x-request-id", login_request_id.clone()))
+        .header(ContentType::JSON)
+        .body(
+            json!({
+                "email": email,
+                "password": password
+            })
+            .to_string(),
+        )
+        .dispatch()
+        .await;
+
+    assert_eq!(login_response.status(), Status::Ok, "Login should succeed");
+    assert_eq!(
+        login_response.headers().get_one("x-request-id"),
+        Some(login_request_id.as_str())
+    );
+    assert_eq!(
+        audit_request_id(&database, "identity.login.succeeded", &login_request_id).await,
+        login_request_id
+    );
+    assert!(authentication_metric_value(&client, "login", "success").await > login_success_before);
+
+    let login_body: Value = serde_json::from_str(
+        &login_response
+            .into_string()
+            .await
+            .expect("Missing login response"),
+    )
+    .expect("Invalid login JSON");
+
+    let token = login_body["access_token"]
+        .as_str()
+        .expect("Access token should exist")
+        .to_string();
+
+    let refresh_token = login_body["refresh_token"]
+        .as_str()
+        .expect("Refresh token should exist")
+        .to_string();
+
+    assert!(login_body["identity_id"].is_string());
+
+    assert_eq!(login_body["token_type"], "Bearer");
+
+    assert_eq!(login_body["user_id"], user_id.to_string());
+
+    // 4. Login with incorrect password should fail.
+    let login_invalid_before =
+        authentication_metric_value(&client, "login", "invalid_credentials").await;
+    let invalid_login_response = client
+        .post("/api/v1/auth/login")
+        .remote(TEST_REMOTE)
+        .header(Header::new("x-request-id", "invalid request id"))
+        .header(ContentType::JSON)
+        .body(
+            json!({
+                "email": email,
+                "password": "WrongPassword123!"
+            })
+            .to_string(),
+        )
+        .dispatch()
+        .await;
+
+    assert_eq!(
+        invalid_login_response.status(),
+        Status::Unauthorized,
+        "Incorrect password should return 401"
+    );
+    let generated_request_id = invalid_login_response
+        .headers()
+        .get_one("x-request-id")
+        .expect("Invalid incoming request ID should be replaced")
+        .to_owned();
+    assert_ne!(generated_request_id, "invalid request id");
+    assert!(Uuid::parse_str(&generated_request_id).is_ok());
+    assert_eq!(
+        audit_request_id(&database, "identity.login.failed", &generated_request_id).await,
+        generated_request_id
+    );
+    assert!(
+        authentication_metric_value(&client, "login", "invalid_credentials").await
+            > login_invalid_before
+    );
+    let audit_chain_valid: bool = sqlx::query_scalar("SELECT verify_security_audit_chain()")
+        .fetch_one(&database)
+        .await
+        .expect("Audit hash-chain verification should execute");
+    assert!(audit_chain_valid, "Audit hash chain should remain valid");
+
+    // 5. Verify the valid token.
+    let verification_response = client
+        .get("/api/v1/auth/verify")
+        .header(Header::new("Authorization", format!("Bearer {}", token)))
+        .dispatch()
+        .await;
+
+    assert_eq!(
+        verification_response.status(),
+        Status::Ok,
+        "Valid token should be accepted"
+    );
+
+    let verification_body: Value = serde_json::from_str(
+        &verification_response
+            .into_string()
+            .await
+            .expect("Missing verification response"),
+    )
+    .expect("Invalid verification JSON");
+
+    assert_eq!(verification_body["valid"], true);
+    assert_eq!(verification_body["user_id"], user_id.to_string());
+
+    // 6. Missing token should return 401.
+    let missing_token_response = client.get("/api/v1/auth/verify").dispatch().await;
+
+    assert_eq!(missing_token_response.status(), Status::Unauthorized);
+
+    // 7. Invalid token should return 401.
+    let invalid_token_response = client
+        .get("/api/v1/auth/verify")
+        .header(Header::new("Authorization", "Bearer invalid-token"))
+        .dispatch()
+        .await;
+
+    assert_eq!(invalid_token_response.status(), Status::Unauthorized);
+
+    // 8. Refresh the tokens.
+    let refresh_success_before = authentication_metric_value(&client, "refresh", "success").await;
+    let refresh_request_id = format!("refresh-{}", Uuid::new_v4());
+    let refresh_response = client
+        .post("/api/v1/auth/refresh")
+        .header(Header::new("x-request-id", refresh_request_id.clone()))
+        .header(ContentType::JSON)
+        .body(
+            json!({
+                "refresh_token": refresh_token
+            })
+            .to_string(),
+        )
+        .dispatch()
+        .await;
+
+    assert_eq!(
+        refresh_response.status(),
+        Status::Ok,
+        "Refresh should succeed"
+    );
+    assert!(audit_event_exists(&database, "identity.refresh.succeeded", &refresh_request_id).await);
+    assert!(
+        authentication_metric_value(&client, "refresh", "success").await > refresh_success_before
+    );
+
+    let refresh_body: Value = serde_json::from_str(
+        &refresh_response
+            .into_string()
+            .await
+            .expect("Missing refresh response"),
+    )
+    .expect("Invalid refresh JSON");
+
+    let new_access_token = refresh_body["access_token"]
+        .as_str()
+        .expect("New access token should exist")
+        .to_string();
+
+    let new_refresh_token = refresh_body["refresh_token"]
+        .as_str()
+        .expect("New refresh token should exist")
+        .to_string();
+
+    assert_ne!(new_refresh_token, refresh_token);
+    assert_eq!(refresh_body["user_id"], user_id.to_string());
+    assert_eq!(refresh_body["token_type"], "Bearer");
+
+    // 9. Verify the newly issued access token.
+    let refreshed_verification_response = client
+        .get("/api/v1/auth/verify")
+        .header(Header::new(
+            "Authorization",
+            format!("Bearer {}", new_access_token),
+        ))
+        .dispatch()
+        .await;
+
+    assert_eq!(
+        refreshed_verification_response.status(),
+        Status::Ok,
+        "New access token should be accepted"
+    );
+
+    // 10. Log out and revoke the newly issued refresh token.
+    let logout_success_before = authentication_metric_value(&client, "logout", "success").await;
+    let logout_request_id = format!("logout-{}", Uuid::new_v4());
+    let logout_response = client
+        .post("/api/v1/auth/logout")
+        .header(Header::new("x-request-id", logout_request_id.clone()))
+        .header(ContentType::JSON)
+        .body(
+            json!({
+                "refresh_token": new_refresh_token
+            })
+            .to_string(),
+        )
+        .dispatch()
+        .await;
+
+    assert_eq!(
+        logout_response.status(),
+        Status::NoContent,
+        "Logout should succeed"
+    );
+    assert!(audit_event_exists(&database, "identity.logout.succeeded", &logout_request_id).await);
+    assert!(
+        authentication_metric_value(&client, "logout", "success").await > logout_success_before
+    );
+
+    // 11. The logged-out refresh token must no longer work.
+    let invalid_refresh_before =
+        authentication_metric_value(&client, "refresh", "invalid_refresh_token").await;
+    let invalid_refresh_request_id = format!("refresh-invalid-{}", Uuid::new_v4());
+    let logged_out_refresh_response = client
+        .post("/api/v1/auth/refresh")
+        .header(Header::new(
+            "x-request-id",
+            invalid_refresh_request_id.clone(),
+        ))
+        .header(ContentType::JSON)
+        .body(
+            json!({
+                "refresh_token": new_refresh_token
+            })
+            .to_string(),
+        )
+        .dispatch()
+        .await;
+
+    assert_eq!(
+        logged_out_refresh_response.status(),
+        Status::Unauthorized,
+        "A logged-out refresh token should be rejected"
+    );
+    assert!(
+        audit_event_exists(
+            &database,
+            "identity.refresh.failed",
+            &invalid_refresh_request_id
+        )
+        .await
+    );
+    assert!(
+        authentication_metric_value(&client, "refresh", "invalid_refresh_token").await
+            > invalid_refresh_before
+    );
+
+    // 12. Reusing the original refresh token should be rejected.
+    let token_reuse_before =
+        authentication_metric_value(&client, "refresh", "token_reuse_detected").await;
+    let reuse_request_id = format!("refresh-reuse-{}", Uuid::new_v4());
+    let reuse_response = client
+        .post("/api/v1/auth/refresh")
+        .header(Header::new("x-request-id", reuse_request_id.clone()))
+        .header(ContentType::JSON)
+        .body(
+            json!({
+                "refresh_token": refresh_token
+            })
+            .to_string(),
+        )
+        .dispatch()
+        .await;
+
+    assert_eq!(
+        reuse_response.status(),
+        Status::Unauthorized,
+        "Reusing an old refresh token should return 401"
+    );
+    assert!(
+        audit_event_exists(
+            &database,
+            "identity.refresh_token.reuse_detected",
+            &reuse_request_id
+        )
+        .await
+    );
+    assert!(
+        authentication_metric_value(&client, "refresh", "token_reuse_detected").await
+            > token_reuse_before
+    );
+
+    // 13. The reuse detection should revoke the entire token family.
+    let revoked_family_response = client
+        .post("/api/v1/auth/refresh")
+        .header(ContentType::JSON)
+        .body(
+            json!({
+                "refresh_token": new_refresh_token
+            })
+            .to_string(),
+        )
+        .dispatch()
+        .await;
+
+    assert_eq!(
+        revoked_family_response.status(),
+        Status::Unauthorized,
+        "The replacement refresh token should be rejected after family revocation"
+    );
+
+    // 14. Log in again to obtain fresh tokens for password-change testing.
+    let password_change_login_response = client
+        .post("/api/v1/auth/login")
+        .remote(TEST_REMOTE)
+        .header(ContentType::JSON)
+        .body(
+            json!({
+                "email": email,
+                "password": password
+            })
+            .to_string(),
+        )
+        .dispatch()
+        .await;
+
+    assert_eq!(
+        password_change_login_response.status(),
+        Status::Ok,
+        "Fresh login should succeed"
+    );
+
+    let password_change_login_body: Value = serde_json::from_str(
+        &password_change_login_response
+            .into_string()
+            .await
+            .expect("Missing login response"),
+    )
+    .expect("Invalid login JSON");
+
+    let password_change_access_token = password_change_login_body["access_token"]
+        .as_str()
+        .expect("Access token should exist");
+
+    let password_change_refresh_token = password_change_login_body["refresh_token"]
+        .as_str()
+        .expect("Refresh token should exist");
+
+    // 15. Change the password using the authenticated access token.
+    let new_password = "NewStrongPassword456!";
+
+    let password_change_request_id = format!("password-change-{}", Uuid::new_v4());
+    let change_password_response = client
+        .post("/api/v1/auth/change-password")
+        .header(Header::new(
+            "x-request-id",
+            password_change_request_id.clone(),
+        ))
+        .header(ContentType::JSON)
+        .header(Header::new(
+            "Authorization",
+            format!("Bearer {}", password_change_access_token),
+        ))
+        .body(
+            json!({
+                "current_password": password,
+                "new_password": new_password
+            })
+            .to_string(),
+        )
+        .dispatch()
+        .await;
+
+    assert_eq!(
+        change_password_response.status(),
+        Status::NoContent,
+        "Password change should succeed"
+    );
+    assert!(
+        audit_event_exists(
+            &database,
+            "identity.password.changed",
+            &password_change_request_id
+        )
+        .await
+    );
+
+    // A failed password change is also audited without storing either password.
+    let failed_password_change_request_id = format!("password-change-failed-{}", Uuid::new_v4());
+    let failed_password_change_response = client
+        .post("/api/v1/auth/change-password")
+        .header(Header::new(
+            "x-request-id",
+            failed_password_change_request_id.clone(),
+        ))
+        .header(ContentType::JSON)
+        .header(Header::new(
+            "Authorization",
+            format!("Bearer {}", password_change_access_token),
+        ))
+        .body(
+            json!({
+                "current_password": "IncorrectCurrentPassword123!",
+                "new_password": "AnotherStrongPassword789!"
+            })
+            .to_string(),
+        )
+        .dispatch()
+        .await;
+
+    assert_eq!(
+        failed_password_change_response.status(),
+        Status::Unauthorized
+    );
+    assert!(
+        audit_event_exists(
+            &database,
+            "identity.password.change_failed",
+            &failed_password_change_request_id
+        )
+        .await
+    );
+
+    // 16. The refresh token issued before the password change must be rejected.
+    let revoked_refresh_response = client
+        .post("/api/v1/auth/refresh")
+        .header(ContentType::JSON)
+        .body(
+            json!({
+                "refresh_token": password_change_refresh_token
+            })
+            .to_string(),
+        )
+        .dispatch()
+        .await;
+
+    assert_eq!(
+        revoked_refresh_response.status(),
+        Status::Unauthorized,
+        "Password change should revoke existing refresh tokens"
+    );
+
+    // 17. The old password must no longer work.
+    let old_password_login_response = client
+        .post("/api/v1/auth/login")
+        .remote(TEST_REMOTE)
+        .header(ContentType::JSON)
+        .body(
+            json!({
+                "email": email,
+                "password": password
+            })
+            .to_string(),
+        )
+        .dispatch()
+        .await;
+
+    assert_eq!(
+        old_password_login_response.status(),
+        Status::Unauthorized,
+        "Old password should no longer work"
+    );
+
+    // 18. The new password must work.
+    let new_password_login_response = client
+        .post("/api/v1/auth/login")
+        .remote(TEST_REMOTE)
+        .header(ContentType::JSON)
+        .body(
+            json!({
+                "email": email,
+                "password": new_password
+            })
+            .to_string(),
+        )
+        .dispatch()
+        .await;
+
+    assert_eq!(
+        new_password_login_response.status(),
+        Status::Ok,
+        "New password should work"
+    );
+
+    let audit_chain_valid: bool = sqlx::query_scalar("SELECT verify_security_audit_chain()")
+        .fetch_one(&database)
+        .await
+        .expect("Audit hash-chain verification should execute");
+    assert!(
+        audit_chain_valid,
+        "Audit hash chain should remain valid after authentication events"
+    );
+}
+
+#[tokio::test]
+async fn login_ignores_spoofed_forwarded_ip_from_untrusted_client() {
+    let _metrics_test_guard = AUTH_METRICS_TEST_LOCK.lock().await;
+    dotenvy::from_filename(".env.test").expect("Could not load .env.test");
+
+    // Build the recording rate limiter.
+    let limiter = Arc::new(RecordingRateLimiter {
+        ips: Mutex::new(Vec::new()),
+    });
+
+    let limiter_for_assertions = Arc::clone(&limiter);
+
+    let rate_limiter: Arc<dyn AuthRateLimiter> = limiter;
+
+    // Trust no proxies in this test.
+    let client_ip_config = build_client_ip_config(&[]).expect("valid test configuration");
+
+    // Build your Rocket application using the same AppState
+    // construction as your existing integration test.
+    let (state, database) = build_test_app_state().await;
+
+    let rocket = build_rocket(state, rate_limiter, client_ip_config, database);
+
+    let client = Client::tracked(rocket)
+        .await
+        .expect("Could not create Rocket test client");
+
+    let response = client
+        .post("/api/v1/auth/login")
+        .remote(TEST_REMOTE)
+        .header(ContentType::JSON)
+        .header(Header::new("X-Forwarded-For", "203.0.113.50"))
+        .body(
+            json!({
+                "email": "unknown@example.com",
+                "password": "WrongPassword123!"
+            })
+            .to_string(),
+        )
+        .dispatch()
+        .await;
+
+    // Unknown identity should be rejected.
+    assert_eq!(response.status(), Status::Unauthorized);
+
+    // Verify that the rate limiter received the socket peer IP.
+    let recorded_ips = limiter_for_assertions.ips.lock().unwrap();
+
+    assert!(
+        recorded_ips.contains(&IpAddr::V4(Ipv4Addr::LOCALHOST)),
+        "Expected the socket peer IP to be used"
+    );
+
+    assert!(
+        !recorded_ips.contains(&"203.0.113.50".parse().unwrap()),
+        "Forwarded IP from an untrusted client must be ignored"
+    );
 }
