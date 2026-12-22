@@ -94,6 +94,7 @@ pub async fn register(
     trace_span: RequestTraceSpan,
     request: Json<RegisterRequest>,
 ) -> Result<Json<RegisterResponse>, (Status, Json<ApiError>)> {
+    let request_id = trace_span.request_id.clone();
     async move {
         let command = RegisterIdentityCommand {
             user_id: request.user_id,
@@ -110,7 +111,7 @@ pub async fn register(
                         "identity.registered",
                         None,
                         Some(result.identity_id),
-                        None,
+                        Some(&request_id),
                         serde_json::json!({"outcome": "success"}),
                     )
                     .await
@@ -217,6 +218,7 @@ pub async fn login(
     trace_span: RequestTraceSpan,
     request: Json<LoginRequest>,
 ) -> Result<Json<LoginResponse>, (Status, Json<ApiError>)> {
+    let request_id = trace_span.request_id.clone();
     async move {
         let command = AuthenticateIdentityCommand {
             email: request.email.clone(),
@@ -233,7 +235,7 @@ pub async fn login(
                         "identity.login.succeeded",
                         Some(result.identity_id),
                         Some(result.identity_id),
-                        None,
+                        Some(&request_id),
                         serde_json::json!({"outcome": "success"}),
                     )
                     .await
@@ -258,7 +260,7 @@ pub async fn login(
                         "identity.login.failed",
                         None,
                         None,
-                        None,
+                        Some(&request_id),
                         serde_json::json!({"reason": "invalid_credentials"}),
                     )
                     .await
