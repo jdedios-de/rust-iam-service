@@ -1,7 +1,7 @@
 use rocket::{
+    Request, State,
     http::Status,
     request::{FromRequest, Outcome},
-    Request, State,
 };
 use uuid::Uuid;
 
@@ -13,9 +13,7 @@ use crate::{
     domain::{
         entities::authorization_principal::AuthorizationPrincipal,
         value_objects::{
-            authorization::PermissionCode,
-            identity_id::IdentityId,
-            organization_id::OrganizationId,
+            authorization::PermissionCode, identity_id::IdentityId, organization_id::OrganizationId,
         },
     },
     interfaces::http::app_state::AppState,
@@ -115,16 +113,16 @@ impl<'r> FromRequest<'r> for TenantAuthorization {
                 Status::Forbidden,
                 TenantAuthorizationError::InactiveMembershipOrIdentity,
             )),
-            Err(AuthorizationRepositoryError::Persistence | AuthorizationRepositoryError::Unexpected) => {
-                Outcome::Error((
-                    Status::ServiceUnavailable,
-                    TenantAuthorizationError::AuthorizationUnavailable,
-                ))
-            }
+            Err(
+                AuthorizationRepositoryError::Persistence
+                | AuthorizationRepositoryError::Unexpected,
+            ) => Outcome::Error((
+                Status::ServiceUnavailable,
+                TenantAuthorizationError::AuthorizationUnavailable,
+            )),
         }
     }
 }
-
 
 #[cfg(test)]
 mod tests {
@@ -144,8 +142,7 @@ mod tests {
 
     #[test]
     fn allows_a_permission_loaded_for_the_tenant() {
-        let authorization =
-            tenant_authorization(vec![PermissionCode::IdentityReadSelf]);
+        let authorization = tenant_authorization(vec![PermissionCode::IdentityReadSelf]);
 
         assert_eq!(
             authorization.require(PermissionCode::IdentityReadSelf),
@@ -165,8 +162,7 @@ mod tests {
 
     #[test]
     fn tenant_guard_never_accepts_platform_permissions() {
-        let authorization =
-            tenant_authorization(vec![PermissionCode::RoleAssign]);
+        let authorization = tenant_authorization(vec![PermissionCode::RoleAssign]);
 
         assert_eq!(
             authorization.require(PermissionCode::RoleAssign),
