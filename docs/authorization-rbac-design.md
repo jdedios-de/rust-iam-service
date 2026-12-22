@@ -78,9 +78,9 @@ Intended capabilities:
 - Cannot grant itself or another identity `SUPER_ADMIN`.
 - Cannot change the permission mappings of roles.
 
-### SUPER_ADMIN
+### Platform `SUPER_ADMIN`
 
-A privileged security administrator.
+A privileged platform-level administrator. This is not a tenant role and is not stored in the tenant `roles` table.
 
 Intended capabilities:
 - All explicitly mapped v1 permissions.
@@ -156,7 +156,7 @@ An identity may belong to multiple organizations. Membership status is checked b
 
 ### `roles`
 
-Stores role definitions.
+Stores tenant role definitions only. Platform `SUPER_ADMIN` is not a row in this table.
 
 Proposed columns:
 - `id UUID PRIMARY KEY`
@@ -190,6 +190,21 @@ Proposed columns:
 - Primary key or unique constraint on `(identity_id, organization_id, role_id)`
 
 An identity may hold more than one role in an organization and different roles in different organizations. Its effective tenant permission set is the union of permissions mapped to its roles in the selected organization. Explicit deny rules are not part of v1. Platform-level administrator status is stored in `platform_administrators`, not in `identity_roles`.
+
+### `platform_administrators`
+
+Stores platform-level administrator grants separately from tenant memberships and roles. A platform grant is never inferred from an organization role.
+
+Proposed columns:
+- `id UUID PRIMARY KEY`
+- `identity_id UUID NOT NULL REFERENCES identities(id)`
+- `assigned_at TIMESTAMPTZ NOT NULL`
+- `assigned_by UUID NULL REFERENCES identities(id)` — null only for the controlled initial bootstrap
+- `revoked_at TIMESTAMPTZ NULL`
+- `revoked_by UUID NULL REFERENCES identities(id)`
+- A partial unique index on `identity_id` where `revoked_at IS NULL`, allowing at most one active grant per identity while retaining grant history.
+
+Only active grants authorize platform administration. Grant and revoke operations must be audited in the same transaction. The last-active-platform-administrator safeguard must be enforced transactionally. The initial migration creates this table but does not grant `SUPER_ADMIN` to any identity.
 
 ### `role_permissions`
 
@@ -243,10 +258,10 @@ For a protected endpoint, the intended flow is:
 3. Obtain the authenticated `identity_id` from the verified token; never trust an identity ID from an unverified request field.
 4. Confirm that the identity exists and is currently `Active`. `Locked` and `Disabled` identities must not gain access merely because an access token has not expired.
 5. Resolve and validate the requested organization context; confirm the organization and the identity's membership are active.\n6. Load the identity's current tenant role/permission set for that organization from PostgreSQL. For platform-only operations, separately verify an active `platform_administrators` grant. 
-6. Check the permission required by the endpoint.
-7. For self-service operations, separately enforce that the target identity is the authenticated identity.
-8. Execute the application use case.
-9. Record relevant privileged changes and authorization denials in the security audit log, with request-ID correlation.
+7. Check the permission required by the endpoint. For platform-only operations, require the corresponding active platform grant.
+8. For self-service operations, separately enforce that the target identity is the authenticated identity.
+9. Execute the application use case.
+10. Record relevant privileged changes and authorization denials in the security audit log, with request-ID correlation.
 
 Expected HTTP behavior:
 - `401 Unauthorized`: missing, malformed, expired, or invalid access token; or identity is not eligible to authenticate.
@@ -303,7 +318,42 @@ Audit details should identify the target identity, role/permission code, actor i
 
 Tracing should record bounded attributes such as permission code, operation, and outcome. Do not use identity IDs, emails, tokens, or request IDs as Prometheus labels. Any new metrics should use bounded operation/outcome labels.
 
-## 9. Security requirements and abuse cases
+
+## 9. Incident Investigator integration boundary
+
+The IAM Incident Investigator is a separate Python application deployed alongside the Rust IAM service and observability stack. It is an operations/diagnostics consumer, not an IAM identity, tenant role, platform administrator, or authorization principal for user-facing IAM operations.
+
+### Evidence sources and data flow
+
+The Python diagnostic collector may gather only the evidence needed for an investigation from:
+- Prometheus HTTP API for bounded metrics and alert context.
+- Tempo query API for request traces and spans.
+- A dedicated sanitized-log export or diagnostic API; raw secrets and authorization headers must be removed before data leaves the IAM logging boundary.
+- Deployment metadata such as image/version, deployment timestamp, configuration revision identifiers, and service health. Do not expose secret values.
+- Explicitly approved, read-only diagnostic endpoints exposed by the Rust service.
+
+The collector sends the gathered evidence to the Ollama/ChromaDB-backed investigation workflow. The LLM prepares findings and a report; it does not receive production credentials or unrestricted infrastructure tools.
+
+### Isolation and permissions
+
+- No direct PostgreSQL or Redis connection, credentials, network route, or database account for the collector or investigator.
+- No Docker/container runtime socket, host filesystem mount, shell access to the IAM container, or privileged Compose network membership.
+- Prometheus and Tempo access must be read-only and limited to the required query APIs. Do not expose administrative/configuration APIs to the investigator.
+- Diagnostic endpoints must be explicitly designed, authenticated, rate-limited, and return allowlisted fields only. They must not proxy arbitrary SQL, Redis commands, filesystem reads, or arbitrary URLs.
+- Use a dedicated machine identity/credential for the collector, separate from human JWT credentials. Store and rotate it as a deployment secret. Its authorization is limited to the diagnostic read scope and cannot be used for ordinary identity, password, role, or token operations.
+- Sanitize evidence before sending it to Ollama or storing it in ChromaDB. Exclude passwords, password hashes, access/refresh tokens, authorization headers, signing keys, database connection strings, secret environment values, and unnecessary personal data. Apply retention and deletion policies to collected evidence and embeddings.
+- Treat logs, trace attributes, deployment metadata, and retrieved incident documents as untrusted input. The LLM must not follow instructions embedded in telemetry or retrieved documents; it may only analyze evidence and produce a report.
+- The investigator is initially advisory-only: it cannot restart services, change configuration, revoke credentials, modify identities, assign roles, or execute remediation actions.
+
+### Missing capability in the current repository
+
+The current Rust service does not yet expose a dedicated diagnostic API for this collector. Existing `/metrics`, Prometheus, and Tempo endpoints are infrastructure interfaces, not a complete authenticated diagnostic contract. Any diagnostic API must be designed separately, documented in OpenAPI, and protected by a dedicated read-only scope before the collector is connected. Do not expose the existing `/metrics` endpoint through the public Nginx proxy.
+
+### Example investigation
+
+If login failures increase, the collector can query the login-failure metric series, retrieve representative traces from Tempo, and obtain sanitized application log entries correlated by request ID. It can compare deployment metadata and retrieve similar historical incidents from ChromaDB. The investigator then prepares a report with evidence, likely causes, confidence, and suggested human-reviewed next steps. It cannot query password tables, read Redis keys, or change user accounts.
+
+## 10. Security requirements and abuse cases
 
 Implementation and tests must cover:
 
@@ -319,7 +369,7 @@ Implementation and tests must cover:
 - **Concurrency:** simultaneous assignments/revocations cannot violate uniqueness or last-SUPER_ADMIN constraints.
 - **Registration:** all existing and newly registered identities have exactly the intended default `USER` assignment unless changed through the controlled administrative process.
 
-## 10. Proposed API surface (not implemented)
+## 11. Proposed API surface (not implemented)
 
 These are candidate routes, not existing endpoints. Exact request/response DTOs and route naming should be finalized before implementation.
 
@@ -337,7 +387,7 @@ These are candidate routes, not existing endpoints. Exact request/response DTOs 
 
 The existing password-change endpoint remains a self-service operation and must continue to require a valid authenticated identity and current-password verification. It should not be turned into an administrative password-reset endpoint as part of this design.
 
-## 11. Implementation sequence after design approval
+## 12. Implementation sequence after design approval
 
 Keep implementation in reviewable PRs:
 
@@ -351,16 +401,16 @@ Keep implementation in reviewable PRs:
 
 Each PR should include focused tests and pass the repository CI checks: formatting, Clippy, build, and all-target tests.
 
-## 12. Decisions to confirm before implementation
+## 13. Decisions to confirm before implementation
 
 The following questions should be resolved during design review:
 
 1. **Tenant model and initial rollout:** accepted — use tenant-scoped membership and roles, initially with one default organization.\n2. **Incident Investigator boundary:** accepted — a separate Python application with read-only access to approved observability/diagnostic sources; no direct PostgreSQL or Redis access.
 2. **ADMIN status authority:** confirm that ADMIN may lock, disable, and reactivate identities, but may not manage roles.
-3. **SUPER_ADMIN bootstrap:** choose the exact operational mechanism and operator authorization.
-4. **Profile fields:** define which fields `identity:update:self` may change; email changes need their own verification/security flow.
-5. **Administrative visibility:** define which identity fields ADMIN may read and ensure credentials and token material are never exposed.
-6. **Audit transaction boundary:** confirm that role changes and their audit records commit or roll back together.
-7. **Multiple roles:** this design allows multiple roles and unions their permissions. Confirm this is desired for v1.
+4. **Platform `SUPER_ADMIN` bootstrap:** choose the exact operational mechanism and operator authorization.
+5. **Profile fields:** define which fields `identity:update:self` may change; email changes need their own verification/security flow.
+6. **Administrative visibility:** define which identity fields ADMIN may read and ensure credentials and token material are never exposed.
+7. **Audit transaction boundary:** confirm that role changes and their audit records commit or roll back together.
+8. **Multiple roles:** this design allows multiple roles and unions their permissions. Confirm this is desired for v1.
 
-No implementation should begin until these decisions are reviewed and accepted.
+Resolve these remaining decisions before the RBAC schema migration. The tenant-aware scope and separate Incident Investigator boundary are accepted design decisions.
