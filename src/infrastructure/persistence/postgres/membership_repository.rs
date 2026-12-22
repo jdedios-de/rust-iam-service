@@ -89,11 +89,7 @@ impl MembershipRepository for PostgresMembershipRepository {
         match result {
             Ok(_) => Ok(()),
             Err(error)
-                if error
-                    .as_database_error()
-                    .and_then(|e| e.code())
-                    .as_deref()
-                    == Some("23505") =>
+                if error.as_database_error().and_then(|e| e.code()).as_deref() == Some("23505") =>
             {
                 Err(MembershipRepositoryError::AlreadyExists)
             }
