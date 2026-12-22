@@ -56,22 +56,35 @@ CREATE INDEX idx_identity_organizations_organization_status
     ON identity_organizations (organization_id, status);
 
 CREATE TABLE identity_roles (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     identity_id UUID NOT NULL,
     organization_id UUID NOT NULL,
     role_id UUID NOT NULL REFERENCES roles(id) ON DELETE RESTRICT,
     assigned_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     assigned_by UUID REFERENCES identities(id) ON DELETE SET NULL,
-
-    PRIMARY KEY (identity_id, organization_id, role_id),
+    revoked_at TIMESTAMPTZ,
+    revoked_by UUID REFERENCES identities(id) ON DELETE SET NULL,
 
     CONSTRAINT fk_identity_roles_membership
         FOREIGN KEY (identity_id, organization_id)
         REFERENCES identity_organizations(identity_id, organization_id)
-        ON DELETE CASCADE
+        ON DELETE CASCADE,
+    CONSTRAINT chk_identity_roles_revocation
+        CHECK (
+            (revoked_at IS NULL AND revoked_by IS NULL)
+            OR revoked_at IS NOT NULL
+        )
 );
 
+-- Preserve revoked assignment history while allowing a later, explicit
+-- re-assignment of the same role.
+CREATE UNIQUE INDEX uq_identity_roles_active_assignment
+    ON identity_roles (identity_id, organization_id, role_id)
+    WHERE revoked_at IS NULL;
+
 CREATE INDEX idx_identity_roles_organization_role
-    ON identity_roles (organization_id, role_id);
+    ON identity_roles (organization_id, role_id)
+    WHERE revoked_at IS NULL;
 
 CREATE TABLE role_permissions (
     role_id UUID NOT NULL REFERENCES roles(id) ON DELETE RESTRICT,
