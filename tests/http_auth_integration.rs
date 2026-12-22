@@ -10,8 +10,6 @@ use uuid::Uuid;
 
 const TEST_REMOTE: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 8000);
 
-static AUTH_METRICS_TEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-
 use rust_iam_service::application::ports::password_hasher::PasswordHasher;
 
 use rust_iam_service::{
@@ -44,6 +42,8 @@ use rust_iam_service::interfaces::http::client_ip::build_client_ip_config;
 use rust_iam_service::application::ports::auth_rate_limiter::{
     AuthRateLimitScope, AuthRateLimiter, AuthRateLimiterError,
 };
+
+static AUTH_METRICS_TEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 struct AllowAllRateLimiter;
 
@@ -182,15 +182,24 @@ async fn authentication_metric_value(
         .into_string()
         .await
         .expect("Metrics response should contain a body");
-    let expected_labels = format!(
-        "iam_authentication_operations_total{{service_name=\"rust-iam-service\",operation=\"{operation}\",outcome=\"{outcome}\"}}"
-    );
+    let service_label = "service_name=\"rust-iam-service\"";
+    let operation_label = format!("operation=\"{operation}\"");
+    let outcome_label = format!("outcome=\"{outcome}\"");
 
     body.lines()
-        .find(|line| line.starts_with(&expected_labels))
+        .find(|line| {
+            line.starts_with("iam_authentication_operations_total{")
+                && line.contains(service_label)
+                && line.contains(&operation_label)
+                && line.contains(&outcome_label)
+        })
         .and_then(|line| line.split_whitespace().last())
         .and_then(|value| value.parse::<u64>().ok())
-        .unwrap_or_else(|| panic!("Missing authentication metric: {expected_labels}"))
+        .unwrap_or_else(|| {
+            panic!(
+                "Missing authentication metric for operation={operation}, outcome={outcome}"
+            )
+        })
 }
 
 #[tokio::test]
