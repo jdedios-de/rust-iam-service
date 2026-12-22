@@ -255,7 +255,7 @@ async fn create_authentication_use_case_with_status(
     )
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "current_thread")]
 async fn authentication_succeeds_with_valid_credentials() {
     let use_case = create_authentication_use_case().await;
 
@@ -284,7 +284,7 @@ async fn authentication_succeeds_with_valid_credentials() {
     assert_ne!(authentication.user_id, Uuid::nil());
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "current_thread")]
 async fn authentication_rejects_incorrect_password() {
     let use_case = create_authentication_use_case().await;
 
