@@ -69,6 +69,13 @@ fn metrics() -> &'static AppMetrics {
         )
         .expect("valid authentication operation counter");
 
+        // Initialize known series so zero-valued counters are visible in /metrics.
+        auth_successes.with_label_values(&["rust-iam-service"]);
+        auth_failures.with_label_values(&["rust-iam-service"]);
+        for outcome in ["success", "invalid_credentials", "unavailable"] {
+            auth_operations.with_label_values(&["rust-iam-service", "login", outcome]);
+        }
+
         registry
             .register(Box::new(requests.clone()))
             .expect("register HTTP request counter");
