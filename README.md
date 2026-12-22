@@ -219,7 +219,7 @@ Never log passwords, authorization headers, access tokens, refresh tokens, or ra
 
 The Rocket observability fairing validates incoming `x-request-id` values (maximum 128 characters; ASCII letters, digits, hyphens, underscores, and periods) or generates a UUID. It validates the W3C `traceparent` format and replaces missing or invalid values with a fresh trace context. Both headers are returned in the HTTP response, and request-correlation fields are included in logs.
 
-The application also initializes an OpenTelemetry SDK tracer and exports spans over OTLP/gRPC to the Collector. For an incoming valid W3C `traceparent`, the fairing extracts the remote trace context and applies it to the OpenTelemetry context used for the exported HTTP span. This preserves the caller's trace ID while the service creates its own server span ID; the response includes the resulting `traceparent`. Missing or malformed trace context is not trusted and results in a newly generated trace context. A manual integration check against the merged `main` Docker build confirmed that a supplied trace ID was preserved in the login trace. **Current limitation:** the fairing creates the `http.request` span in its response callback, after request handling has completed. That span therefore does not measure or parent the full request-processing lifecycle. Treat the current integration as validated trace-context propagation with incomplete request-lifecycle instrumentation, not as full end-to-end instrumentation.
+The application initializes an OpenTelemetry SDK tracer and exports spans over OTLP/gRPC to the Collector. The Rocket fairing creates the `http.request` span at the start of request handling, extracts valid incoming W3C trace context as its parent, and returns the resulting trace context in the response. A valid incoming trace ID is preserved while the service creates its own server span ID; missing or malformed context results in a fresh trace context. The request span records the HTTP route, method, status, and request ID. The login, registration, refresh-token, and logout handlers are instrumented so their application spans are children of the HTTP request span. **Current scope:** these four authentication routes have request-lifecycle tracing; other routes are not yet covered by the same handler instrumentation.
 
 ### Security audit events
 
@@ -241,7 +241,7 @@ Prometheus scrapes `http://app:8000/metrics` inside the Compose network. Alert r
 
 ### OpenTelemetry traces
 
-The application initializes an OpenTelemetry SDK tracer with service name `rust-iam-service` and exports spans using OTLP/gRPC to the Collector at `otel-collector:4317`. The Collector batches and forwards traces to Tempo. The current HTTP instrumentation emits an `http.request` span from the response fairing and attaches application-level spans to registration, login, refresh-token, and logout flows. PostgreSQL spans cover the registration inserts, login queries/token persistence, and refresh-token lookup/revocation paths described above. Refresh-token rotation is represented by an application span around its repository operation. This does not yet provide a full-lifecycle request span or exhaustive instrumentation of every SQL statement. See the trace-context limitations above.
+The application initializes an OpenTelemetry SDK tracer with service name `rust-iam-service` and exports spans using OTLP/gRPC to the Collector at `otel-collector:4317`. The Collector batches and forwards traces to Tempo. Login, registration, refresh-token, and logout each have an `http.request` parent span covering the handler lifecycle, with application-level child spans. Login child spans include `authenticate_identity`, `identity.lookup`, `credential.lookup`, `password.verify`, `access_token.generate`, `refresh_token.generate`, and `refresh_token.save`. Registration includes `register_identity`, `password.hash`, and `identity.persist`. Refresh includes `refresh_identity`, `refresh_token.lookup`, `identity.lookup`, token-generation spans, and `refresh_token.rotate`. Logout includes `logout_identity`, `refresh_token.lookup`, and `refresh_token.revoke`. PostgreSQL `postgres.query` spans cover the instrumented identity and credential lookups, registration inserts, refresh-token lookup/save/rotation, and revocation operations. Application and database spans record bounded outcome attributes without recording credentials, token values, email addresses, password hashes, or raw database errors. Instrumentation is scoped to these authentication flows and selected database operations; it is not an exhaustive trace of every route or SQL statement.
 
 ### Local observability UI
 
@@ -952,9 +952,16 @@ The following scenarios were manually checked against the merged `main` build us
 - Confirmed `GET /health/live` returned HTTP `200` and a generated W3C `traceparent`.
 - Sent a valid incoming `traceparent` with a known trace ID and confirmed that the same trace ID appeared in the login trace in Grafana Tempo; the service returned a new server span ID.
 - Sent a malformed `traceparent` and confirmed that a fresh trace context was generated.
-- Registered an identity and logged in successfully; confirmed the login HTTP span was exported and visible in Tempo with route `/api/v1/auth/login` and HTTP status `200`.
+- Confirmed successful registration, login, refresh-token rotation, and logout requests returned their expected HTTP responses and produced request and application spans in Tempo.
+- Inspected successful registration spans, including `password.hash`, `identity.persist`, and both PostgreSQL INSERT spans.
+- Inspected successful refresh spans, including token lookup, identity lookup, token generation, rotation, and the PostgreSQL query span.
+- Inspected successful logout spans, including token lookup, revocation, and PostgreSQL query spans.
+- Checked duplicate registration: HTTP `409`, with `register_identity` and `identity.persist` outcomes recorded as `already_exists`.
+- Checked invalid-password login: HTTP `401`, with `password.verify` outcome `invalid_credentials`; token-generation spans were correctly absent.
+- Checked invalid refresh token: HTTP `401`, with `refresh_identity` outcome `invalid_refresh_token`; the database lookup itself completed successfully.
+- Checked logout with an invalid/nonexistent refresh token: HTTP `204`, confirming idempotent behavior without revealing whether the token existed.
 
-Login tracing, including its six authentication child spans and three PostgreSQL query spans, was manually inspected in Tempo. A successful login and an invalid-password login were checked; the password-verification outcome was `invalid_credentials` and token-generation spans were correctly absent on the failed path. Registration, refresh-token rotation, and logout tracing are added in the current change and require the manual verification steps after local checkout; do not treat them as manually verified until those checks are completed. These checks do not establish full request-lifecycle instrumentation; see the limitation in the Observability section.
+These checks verified application and database outcome attributes in Tempo, including success, expected authentication failures, and database errors on duplicate registration. They were performed manually and are not represented as separate automated CI scenarios. Tracing is currently scoped to the listed authentication routes and selected PostgreSQL operations; see the OpenTelemetry section for scope details.
 
 ### Run Tests
 
@@ -1064,9 +1071,9 @@ The repository currently implements:
 - OpenAPI and Swagger UI.
 - GitHub Actions CI.
 - Structured JSON application logging and request correlation.
-- W3C `traceparent` validation, extraction, and propagation into the exported login HTTP trace, manually verified against the merged `main` Docker build. The manual checks are documented separately from automated unit/integration tests. Full request-lifecycle instrumentation remains future work.
+- W3C `traceparent` validation, extraction, and propagation into request-lifecycle HTTP spans for login, registration, refresh-token, and logout flows.
 - Prometheus HTTP request counters and latency histograms, plus login success/failure counters.
-- OpenTelemetry Collector and Tempo trace pipeline.
+- OpenTelemetry Collector and Tempo trace pipeline, with application and selected PostgreSQL spans for login, registration, refresh-token rotation, and logout.
 - Grafana dashboards with provisioned Prometheus and Tempo data sources.
 - Prometheus alert rules for HTTP 5xx rate, p95 latency, and authentication-failure spikes.
 - SHA-256 hash-chained PostgreSQL audit storage for registration/login events.
