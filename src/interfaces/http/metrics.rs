@@ -75,6 +75,26 @@ fn metrics() -> &'static AppMetrics {
         for outcome in ["success", "invalid_credentials", "unavailable"] {
             auth_operations.with_label_values(&["rust-iam-service", "login", outcome]);
         }
+        for outcome in [
+            "success",
+            "invalid_email",
+            "invalid_password",
+            "already_exists",
+            "unavailable",
+        ] {
+            auth_operations.with_label_values(&["rust-iam-service", "register", outcome]);
+        }
+        for outcome in [
+            "success",
+            "invalid_refresh_token",
+            "token_reuse_detected",
+            "unavailable",
+        ] {
+            auth_operations.with_label_values(&["rust-iam-service", "refresh", outcome]);
+        }
+        for outcome in ["success", "unavailable"] {
+            auth_operations.with_label_values(&["rust-iam-service", "logout", outcome]);
+        }
 
         registry
             .register(Box::new(requests.clone()))
