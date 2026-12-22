@@ -304,8 +304,16 @@ async fn authentication_rejects_incorrect_password() {
     ));
     assert_span_outcome(&spans, "authenticate_identity", "invalid_credentials");
     assert_span_outcome(&spans, "password.verify", "invalid_credentials");
-    assert!(!spans.iter().any(|span| span.name == "access_token.generate"));
-    assert!(!spans.iter().any(|span| span.name == "refresh_token.generate"));
+    assert!(
+        !spans
+            .iter()
+            .any(|span| span.name == "access_token.generate")
+    );
+    assert!(
+        !spans
+            .iter()
+            .any(|span| span.name == "refresh_token.generate")
+    );
     assert!(!spans.iter().any(|span| span.name == "refresh_token.save"));
 }
 

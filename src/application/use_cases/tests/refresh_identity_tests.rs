@@ -4,6 +4,7 @@ use sha2::{Digest, Sha256};
 use std::sync::Mutex;
 use uuid::Uuid;
 
+use super::tracing_support::{assert_span_outcome, capture_spans};
 use crate::application::ports::{
     identity_repository::{IdentityRepository, IdentityRepositoryError},
     refresh_token_generator::{
@@ -12,7 +13,6 @@ use crate::application::ports::{
     refresh_token_repository::{RefreshTokenRepository, RefreshTokenRepositoryError},
     token_issuer::{TokenIssuer, TokenIssuerError},
 };
-use super::tracing_support::{assert_span_outcome, capture_spans};
 
 use crate::application::use_cases::refresh_identity::{
     RefreshIdentity, RefreshIdentityCommand, RefreshIdentityError,

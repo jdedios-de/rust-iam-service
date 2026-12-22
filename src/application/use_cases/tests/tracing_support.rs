@@ -5,8 +5,8 @@ use std::{
 };
 
 use tracing::{
-    field::{Field, Visit},
     Subscriber,
+    field::{Field, Visit},
 };
 use tracing_subscriber::{
     layer::{Context, Layer},
@@ -82,10 +82,13 @@ where
         if let Some(span) = context.span(&id) {
             let extensions = span.extensions();
             if let Some(data) = extensions.get::<SpanData>() {
-                self.spans.lock().expect("span capture lock").push(CapturedSpan {
-                    name: data.name.clone(),
-                    fields: data.fields.clone(),
-                });
+                self.spans
+                    .lock()
+                    .expect("span capture lock")
+                    .push(CapturedSpan {
+                        name: data.name.clone(),
+                        fields: data.fields.clone(),
+                    });
             }
         }
     }

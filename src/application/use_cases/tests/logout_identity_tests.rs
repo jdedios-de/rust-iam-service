@@ -4,13 +4,13 @@ use sha2::{Digest, Sha256};
 use std::sync::{Arc, Mutex};
 use uuid::Uuid;
 
+use super::tracing_support::{assert_span_outcome, capture_spans};
 use crate::application::ports::{
     refresh_token_generator::{
         GeneratedRefreshToken, RefreshTokenGenerationError, RefreshTokenGenerator,
     },
     refresh_token_repository::{RefreshTokenRepository, RefreshTokenRepositoryError},
 };
-use super::tracing_support::{assert_span_outcome, capture_spans};
 
 use crate::application::use_cases::logout_identity::{LogoutIdentity, LogoutIdentityCommand};
 use crate::domain::{
