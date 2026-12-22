@@ -21,7 +21,10 @@ use crate::application::use_cases::{
 };
 use crate::infrastructure::{
     audit_log::AuditLogger,
-    persistence::postgres::refresh_token_repository::PostgresRefreshTokenRepository,
+    persistence::postgres::{
+        authorization_repository::PostgresAuthorizationRepository,
+        refresh_token_repository::PostgresRefreshTokenRepository,
+    },
     security::{
         argon2_password_hasher::Argon2PasswordHasher, dummy_password::generate_random_secret,
         jwt_token_issuer::JwtTokenIssuer, jwt_token_verifier::JwtTokenVerifier,
@@ -114,6 +117,7 @@ pub async fn build_app(_config: AppConfig) -> Result<AppComponents, Box<dyn std:
 
     let database = pool.clone();
     let state = AppState {
+        authorization_repository: Arc::new(PostgresAuthorizationRepository::new(pool.clone())),
         register_identity,
         authenticate_identity,
         refresh_identity,
