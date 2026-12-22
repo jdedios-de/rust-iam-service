@@ -5,8 +5,7 @@ use thiserror::Error;
 use crate::domain::{
     entities::membership::MembershipStatus,
     value_objects::{
-        identity_id::IdentityId, identity_status::IdentityStatus,
-        organization_id::OrganizationId,
+        identity_id::IdentityId, identity_status::IdentityStatus, organization_id::OrganizationId,
     },
 };
 
