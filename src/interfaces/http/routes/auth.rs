@@ -103,6 +103,7 @@ pub async fn register(
 
         match state.register_identity.execute(command).await {
             Ok(result) => {
+                metrics::record_authentication_operation("register", "success");
                 if let Err(error) = state
                     .audit_logger
                     .record(
@@ -122,33 +123,45 @@ pub async fn register(
                 }))
             }
 
-            Err(RegisterIdentityError::InvalidEmail) => Err((
-                Status::BadRequest,
+            Err(RegisterIdentityError::InvalidEmail) => {
+                metrics::record_authentication_operation("register", "invalid_email");
+                Err((
+                    Status::BadRequest,
                 Json(ApiError {
                     error: "Invalid email address".to_string(),
                 }),
-            )),
+                ))
+            }
 
-            Err(RegisterIdentityError::InvalidPassword) => Err((
+            Err(RegisterIdentityError::InvalidPassword) => {
+                metrics::record_authentication_operation("register", "invalid_password");
+                Err((
                 Status::BadRequest,
                 Json(ApiError {
                     error: "Password must contain at least 12 characters".to_string(),
                 }),
-            )),
+                ))
+            }
 
-            Err(RegisterIdentityError::IdentityAlreadyExists) => Err((
+            Err(RegisterIdentityError::IdentityAlreadyExists) => {
+                metrics::record_authentication_operation("register", "already_exists");
+                Err((
                 Status::Conflict,
                 Json(ApiError {
                     error: "Identity already exists".to_string(),
                 }),
-            )),
+                ))
+            }
 
-            Err(RegisterIdentityError::RegistrationFailed) => Err((
+            Err(RegisterIdentityError::RegistrationFailed) => {
+                metrics::record_authentication_operation("register", "unavailable");
+                Err((
                 Status::InternalServerError,
                 Json(ApiError {
                     error: "Registration failed".to_string(),
                 }),
-            )),
+                ))
+            }
         }
     }
     .instrument(trace_span.span)
@@ -396,34 +409,46 @@ pub async fn refresh(
         };
 
         match state.refresh_identity.execute(command).await {
-            Ok(result) => Ok(Json(RefreshTokenResponse {
+            Ok(result) => {
+                metrics::record_authentication_operation("refresh", "success");
+                Ok(Json(RefreshTokenResponse {
                 identity_id: result.identity_id,
                 user_id: result.user_id,
                 access_token: result.access_token,
                 refresh_token: result.refresh_token,
-                token_type: "Bearer".to_string(),
-            })),
+                    token_type: "Bearer".to_string(),
+                }))
+            }
 
-            Err(RefreshIdentityError::InvalidRefreshToken) => Err((
+            Err(RefreshIdentityError::InvalidRefreshToken) => {
+                metrics::record_authentication_operation("refresh", "invalid_refresh_token");
+                Err((
                 Status::Unauthorized,
                 Json(ApiError {
                     error: "Invalid or expired refresh token".to_string(),
                 }),
-            )),
+                ))
+            }
 
-            Err(RefreshIdentityError::TokenReuseDetected) => Err((
+            Err(RefreshIdentityError::TokenReuseDetected) => {
+                metrics::record_authentication_operation("refresh", "token_reuse_detected");
+                Err((
                 Status::Unauthorized,
                 Json(ApiError {
                     error: "Refresh token reuse detected. Please authenticate again".to_string(),
                 }),
-            )),
+                ))
+            }
 
-            Err(RefreshIdentityError::AuthenticationUnavailable) => Err((
+            Err(RefreshIdentityError::AuthenticationUnavailable) => {
+                metrics::record_authentication_operation("refresh", "unavailable");
+                Err((
                 Status::InternalServerError,
                 Json(ApiError {
                     error: "Authentication service unavailable".to_string(),
                 }),
-            )),
+                ))
+            }
         }
     }
     .instrument(trace_span.span)
@@ -457,13 +482,19 @@ pub async fn logout(
         };
 
         match state.logout_identity.execute(command).await {
-            Ok(()) => Ok(Status::NoContent),
-            Err(LogoutIdentityError::ServiceUnavailable) => Err((
+            Ok(()) => {
+                metrics::record_authentication_operation("logout", "success");
+                Ok(Status::NoContent)
+            }
+            Err(LogoutIdentityError::ServiceUnavailable) => {
+                metrics::record_authentication_operation("logout", "unavailable");
+                Err((
                 Status::InternalServerError,
                 Json(ApiError {
                     error: "Logout service unavailable".to_string(),
                 }),
-            )),
+                ))
+            }
         }
     }
     .instrument(trace_span.span)
