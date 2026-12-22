@@ -1,4 +1,6 @@
-use std::sync::Arc;\n\nuse crate::application::ports::authorization_repository::AuthorizationRepository;
+use std::sync::Arc;
+
+use crate::application::ports::authorization_repository::AuthorizationRepository;
 
 use crate::application::use_cases::{
     authenticate_identity::AuthenticateIdentity, change_password::ChangePassword,
@@ -45,7 +47,8 @@ pub type ChangePasswordUseCase = ChangePassword<
     PostgresRefreshTokenRepository,
 >;
 
-pub struct AppState {\n    pub authorization_repository: Arc<dyn AuthorizationRepository>,
+pub struct AppState {
+    pub authorization_repository: Arc<dyn AuthorizationRepository>,
     pub register_identity: Arc<RegistrationUseCase>,
     pub authenticate_identity: Arc<AuthenticationUseCase>,
     pub refresh_identity: Arc<RefreshUseCase>,
