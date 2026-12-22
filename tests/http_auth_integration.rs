@@ -170,6 +170,18 @@ async fn build_test_app_state() -> (AppState, sqlx::PgPool) {
     (state, pool)
 }
 
+
+async fn audit_request_id(pool: &sqlx::PgPool, event_type: &str, request_id: &str) -> String {
+    sqlx::query_scalar(
+        "SELECT request_id FROM security_audit_log WHERE event_type = $1 AND request_id = $2",
+    )
+    .bind(event_type)
+    .bind(request_id)
+    .fetch_one(pool)
+    .await
+    .expect("Audit event should contain the request ID")
+}
+
 async fn authentication_metric_value(client: &Client, operation: &str, outcome: &str) -> u64 {
     let response = client.get("/metrics").dispatch().await;
     assert_eq!(
@@ -221,9 +233,11 @@ async fn http_authentication_flow_works() {
     let email = format!("http-test-{}@example.com", Uuid::new_v4());
     let password = "StrongPassword123!";
 
+    let registration_request_id = format!("register-{}", Uuid::new_v4());
     let registration_response = client
         .post("/api/v1/auth/register")
         .remote(TEST_REMOTE)
+        .header(Header::new("x-request-id", registration_request_id.clone()))
         .header(ContentType::JSON)
         .body(
             json!({
@@ -240,6 +254,15 @@ async fn http_authentication_flow_works() {
         registration_response.status(),
         Status::Ok,
         "Registration should succeed"
+    );
+    assert_eq!(
+        registration_response.headers().get_one("x-request-id"),
+        Some(registration_request_id.as_str())
+    );
+    assert!(registration_response.headers().get_one("traceparent").is_some());
+    assert_eq!(
+        audit_request_id(&database, "identity.registered", &registration_request_id).await,
+        registration_request_id
     );
     assert!(
         authentication_metric_value(&client, "register", "success").await > register_success_before
@@ -275,9 +298,11 @@ async fn http_authentication_flow_works() {
 
     // 3. Login with correct credentials.
     let login_success_before = authentication_metric_value(&client, "login", "success").await;
+    let login_request_id = format!("login-{}", Uuid::new_v4());
     let login_response = client
         .post("/api/v1/auth/login")
         .remote(TEST_REMOTE)
+        .header(Header::new("x-request-id", login_request_id.clone()))
         .header(ContentType::JSON)
         .body(
             json!({
@@ -290,6 +315,15 @@ async fn http_authentication_flow_works() {
         .await;
 
     assert_eq!(login_response.status(), Status::Ok, "Login should succeed");
+    assert_eq!(
+        login_response.headers().get_one("x-request-id"),
+        Some(login_request_id.as_str())
+    );
+    assert!(login_response.headers().get_one("traceparent").is_some());
+    assert_eq!(
+        audit_request_id(&database, "identity.login.succeeded", &login_request_id).await,
+        login_request_id
+    );
     assert!(authentication_metric_value(&client, "login", "success").await > login_success_before);
 
     let login_body: Value = serde_json::from_str(
@@ -322,6 +356,7 @@ async fn http_authentication_flow_works() {
     let invalid_login_response = client
         .post("/api/v1/auth/login")
         .remote(TEST_REMOTE)
+        .header(Header::new("x-request-id", "invalid request id"))
         .header(ContentType::JSON)
         .body(
             json!({
@@ -338,10 +373,28 @@ async fn http_authentication_flow_works() {
         Status::Unauthorized,
         "Incorrect password should return 401"
     );
+    let generated_request_id = invalid_login_response
+        .headers()
+        .get_one("x-request-id")
+        .expect("Invalid incoming request ID should be replaced")
+        .to_owned();
+    assert_ne!(generated_request_id, "invalid request id");
+    assert!(Uuid::parse_str(&generated_request_id).is_ok());
+    assert!(invalid_login_response.headers().get_one("traceparent").is_some());
+    assert_eq!(
+        audit_request_id(&database, "identity.login.failed", &generated_request_id).await,
+        generated_request_id
+    );
     assert!(
         authentication_metric_value(&client, "login", "invalid_credentials").await
             > login_invalid_before
     );
+    let audit_chain_valid: bool =
+        sqlx::query_scalar("SELECT verify_security_audit_chain()")
+            .fetch_one(&database)
+            .await
+            .expect("Audit hash-chain verification should execute");
+    assert!(audit_chain_valid, "Audit hash chain should remain valid");
 
     // 5. Verify the valid token.
     let verification_response = client
