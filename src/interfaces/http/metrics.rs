@@ -17,6 +17,7 @@ struct AppMetrics {
     duration: HistogramVec,
     auth_successes: IntCounterVec,
     auth_failures: IntCounterVec,
+    auth_operations: IntCounterVec,
 }
 
 static METRICS: OnceLock<AppMetrics> = OnceLock::new();
@@ -59,6 +60,14 @@ fn metrics() -> &'static AppMetrics {
             &["service_name"],
         )
         .expect("valid authentication failure counter");
+        let auth_operations = IntCounterVec::new(
+            Opts::new(
+                "iam_authentication_operations_total",
+                "Authentication operations by operation and outcome.",
+            ),
+            &["service_name", "operation", "outcome"],
+        )
+        .expect("valid authentication operation counter");
 
         registry
             .register(Box::new(requests.clone()))
@@ -72,6 +81,9 @@ fn metrics() -> &'static AppMetrics {
         registry
             .register(Box::new(auth_failures.clone()))
             .expect("register authentication failure counter");
+        registry
+            .register(Box::new(auth_operations.clone()))
+            .expect("register authentication operation counter");
 
         AppMetrics {
             registry,
@@ -79,6 +91,7 @@ fn metrics() -> &'static AppMetrics {
             duration,
             auth_successes,
             auth_failures,
+            auth_operations,
         }
     })
 }
@@ -94,6 +107,13 @@ pub fn record_authentication_failure() {
     metrics()
         .auth_failures
         .with_label_values(&["rust-iam-service"])
+        .inc();
+}
+
+pub fn record_authentication_operation(operation: &'static str, outcome: &'static str) {
+    metrics()
+        .auth_operations
+        .with_label_values(&["rust-iam-service", operation, outcome])
         .inc();
 }
 
