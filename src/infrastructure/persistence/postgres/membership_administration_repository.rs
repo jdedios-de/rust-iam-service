@@ -439,7 +439,8 @@ impl MembershipAdministrationRepository for PostgresMembershipAdministrationRepo
                 "new_status": new_status,
                 "reason": change.reason
             }),
-        ).await?;
+        )
+        .await?;
 
         tx.commit()
             .await
