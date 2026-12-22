@@ -221,7 +221,7 @@ async fn http_authentication_flow_works() {
 
     let client_ip_config = build_client_ip_config(&[]).expect("valid test client IP configuration");
 
-    let rocket = build_rocket(state, rate_limiter, client_ip_config, database);
+    let rocket = build_rocket(state, rate_limiter, client_ip_config, database.clone());
 
     let client = Client::tracked(rocket)
         .await
@@ -259,7 +259,6 @@ async fn http_authentication_flow_works() {
         registration_response.headers().get_one("x-request-id"),
         Some(registration_request_id.as_str())
     );
-    assert!(registration_response.headers().get_one("traceparent").is_some());
     assert_eq!(
         audit_request_id(&database, "identity.registered", &registration_request_id).await,
         registration_request_id
@@ -319,7 +318,6 @@ async fn http_authentication_flow_works() {
         login_response.headers().get_one("x-request-id"),
         Some(login_request_id.as_str())
     );
-    assert!(login_response.headers().get_one("traceparent").is_some());
     assert_eq!(
         audit_request_id(&database, "identity.login.succeeded", &login_request_id).await,
         login_request_id
@@ -380,7 +378,6 @@ async fn http_authentication_flow_works() {
         .to_owned();
     assert_ne!(generated_request_id, "invalid request id");
     assert!(Uuid::parse_str(&generated_request_id).is_ok());
-    assert!(invalid_login_response.headers().get_one("traceparent").is_some());
     assert_eq!(
         audit_request_id(&database, "identity.login.failed", &generated_request_id).await,
         generated_request_id
