@@ -74,7 +74,7 @@ It includes Docker Compose deployment with Nginx as a reverse proxy and GitHub A
 - HTTP request correlation with validated or generated `x-request-id` values.
 - W3C `traceparent` validation and request/response propagation.
 - PostgreSQL security audit events protected by a SHA-256 hash chain and append-only triggers.
-- Current audit events: successful registration, successful login, and failed login.
+- Current audit events: successful registration, successful login, and failed login, correlated with the HTTP request ID.
 - Prometheus `/metrics` endpoint exposing HTTP request counters, request-duration histograms, and authentication success/failure counters.
 - OpenTelemetry SDK with an OTLP/gRPC exporter sending spans to the OpenTelemetry Collector.
 - Grafana Tempo for trace storage and querying.
@@ -229,13 +229,13 @@ The `AuditLogger` writes through the PostgreSQL function `append_security_audit_
 SELECT verify_security_audit_chain();
 ```
 
-The current HTTP authentication integration records successful registration, successful login, and failed login. Refresh, logout, password changes, and refresh-token reuse are not yet covered by audit events. The current route calls do not attach the HTTP request ID to the audit rows.
+The current HTTP authentication integration records successful registration, successful login, and failed login. Each event stores the request ID exposed by the HTTP request guard; this is the validated incoming `x-request-id` or a generated UUID when the supplied value is missing or invalid. Refresh, logout, password changes, and refresh-token reuse are not yet covered by audit events.
 
 Do not include credentials or token values in audit details. The migration revokes direct mutation privileges from `PUBLIC` and grants append-function execution to recognized application roles when present. This is tamper-evident rather than immutable against a database owner or superuser, who can alter triggers or schema. For stronger retention guarantees, export records to independently administered immutable/WORM storage.
 
 ### Prometheus metrics
 
-The Rocket metrics fairing records `http_server_requests_total` and `http_server_request_duration_seconds` using bounded labels: service, method, registered route template, and status code (the histogram omits status code). Authentication counters are exposed as `iam_authentication_successes_total` and `iam_authentication_failures_total`; both currently cover login success and invalid-credential login failure, rather than every authentication-related operation. User IDs, emails, request IDs, tokens, and raw URLs are never metric labels.
+The Rocket metrics fairing records `http_server_requests_total` and `http_server_request_duration_seconds` using bounded labels: service, method, registered route template, and status code (the histogram omits status code). Authentication outcome counters are exposed as `iam_authentication_operations_total`, labeled by service, operation, and outcome. They cover login, registration, refresh, and logout, with known outcome series initialized at startup. The legacy `iam_authentication_successes_total` and `iam_authentication_failures_total` counters remain for compatibility and cover login success and invalid-credential login failure. User IDs, emails, request IDs, tokens, and raw URLs are never metric labels.
 
 Prometheus scrapes `http://app:8000/metrics` inside the Compose network. Alert rules in `observability/prometheus-alerts.yml` cover a 5xx ratio above 2%, p95 request latency above one second, and authentication failures above five per second (each with its configured pending period).
 
@@ -731,7 +731,7 @@ The service implements several authentication security measures.
 - Database trigger protections against ordinary UPDATE, DELETE, and TRUNCATE operations.
 - `verify_security_audit_chain()` integrity-check function.
 - Application-role restrictions for audit append-function execution.
-- Current event coverage: registration success, login success, and failed login.
+- Current event coverage: registration success, login success, and failed login; each event includes its HTTP request ID.
 - Database owners and superusers can bypass database-level controls; use external immutable storage for stronger guarantees.
 
 ### Trusted Reverse Proxy
@@ -1047,9 +1047,6 @@ Potential future improvements:
 - Production TLS and deployment hardening.
 
 ### Infrastructure and Operations
-- Move HTTP span creation to the start of request handling and instrument the complete request lifecycle.
-- Expand database spans to cover the remaining SQL statements and transaction boundaries.
-- Expand authentication metrics beyond login success and invalid-credential failure.
 - Add automated container image publishing.
 - Add deployment automation.
 
@@ -1074,11 +1071,11 @@ The repository currently implements:
 - GitHub Actions CI.
 - Structured JSON application logging and request correlation.
 - W3C `traceparent` validation, extraction, and propagation into request-lifecycle HTTP spans for login, registration, refresh-token, and logout flows.
-- Prometheus HTTP request counters and latency histograms, plus login success/failure counters.
+- Prometheus HTTP request counters and latency histograms, plus authentication outcome counters for login, registration, refresh, and logout.
 - OpenTelemetry Collector and Tempo trace pipeline, with application and selected PostgreSQL spans for login, registration, refresh-token rotation, and logout.
 - Grafana dashboards with provisioned Prometheus and Tempo data sources.
 - Prometheus alert rules for HTTP 5xx rate, p95 latency, and authentication-failure spikes.
-- SHA-256 hash-chained PostgreSQL audit storage for registration/login events.
+- SHA-256 hash-chained PostgreSQL audit storage for registration/login events, correlated with HTTP request IDs.
 
 ---
 
