@@ -4,14 +4,15 @@ use crate::application::ports::authorization_repository::AuthorizationRepository
 
 use crate::application::use_cases::{
     authenticate_identity::AuthenticateIdentity, change_password::ChangePassword,
-    logout_identity::LogoutIdentity, refresh_identity::RefreshIdentity,
-    register_identity::RegisterIdentity,
+    logout_identity::LogoutIdentity, manage_membership::ManageMembership,
+    refresh_identity::RefreshIdentity, register_identity::RegisterIdentity,
 };
 
 use crate::infrastructure::{
     audit_log::AuditLogger,
     persistence::postgres::{
         identity_repository::PostgresIdentityRepository,
+        membership_administration_repository::PostgresMembershipAdministrationRepository,
         password_credential_repository::PostgresPasswordCredentialRepository,
         refresh_token_repository::PostgresRefreshTokenRepository,
         registration_transaction::PostgresRegistrationTransaction,
@@ -46,6 +47,8 @@ pub type ChangePasswordUseCase = ChangePassword<
     Argon2PasswordHasher,
     PostgresRefreshTokenRepository,
 >;
+pub type MembershipAdministrationUseCase =
+    ManageMembership<PostgresMembershipAdministrationRepository>;
 
 pub struct AppState {
     pub authorization_repository: Arc<dyn AuthorizationRepository>,
@@ -55,5 +58,6 @@ pub struct AppState {
     pub logout_identity: Arc<LogoutUseCase>,
     pub token_verifier: Arc<TokenVerificationService>,
     pub change_password: Arc<ChangePasswordUseCase>,
+    pub manage_membership: Arc<MembershipAdministrationUseCase>,
     pub audit_logger: Arc<AuditLogger>,
 }

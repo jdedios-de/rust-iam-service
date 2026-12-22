@@ -17,6 +17,7 @@ use rust_iam_service::{
         authenticate_identity::{AuthenticateIdentity, AuthenticationTokenDependencies},
         change_password::ChangePassword,
         logout_identity::LogoutIdentity,
+        manage_membership::ManageMembership,
         refresh_identity::RefreshIdentity,
         register_identity::RegisterIdentity,
     },
@@ -25,6 +26,7 @@ use rust_iam_service::{
         persistence::postgres::{
             authorization_repository::PostgresAuthorizationRepository,
             connection::create_connection_pool, identity_repository::PostgresIdentityRepository,
+            membership_administration_repository::PostgresMembershipAdministrationRepository,
             password_credential_repository::PostgresPasswordCredentialRepository,
             refresh_token_repository::PostgresRefreshTokenRepository,
             registration_transaction::PostgresRegistrationTransaction,
@@ -158,6 +160,10 @@ async fn build_test_app_state() -> (AppState, sqlx::PgPool) {
         PostgresRefreshTokenRepository::new(pool.clone()),
     ));
 
+    let manage_membership = Arc::new(ManageMembership::new(
+        PostgresMembershipAdministrationRepository::new(pool.clone()),
+    ));
+
     let state = AppState {
         authorization_repository: Arc::new(PostgresAuthorizationRepository::new(pool.clone())),
         register_identity,
@@ -165,6 +171,7 @@ async fn build_test_app_state() -> (AppState, sqlx::PgPool) {
         refresh_identity,
         logout_identity,
         change_password,
+        manage_membership,
         token_verifier,
         audit_logger: Arc::new(AuditLogger::new(pool.clone())),
     };
