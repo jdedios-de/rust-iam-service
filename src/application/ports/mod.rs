@@ -1,6 +1,7 @@
 pub mod auth_rate_limiter;
 pub mod authorization_repository;
 pub mod identity_repository;
+pub mod membership_administration_repository;
 pub mod membership_repository;
 pub mod password_credential_repository;
 pub mod password_hasher;
