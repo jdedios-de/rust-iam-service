@@ -54,13 +54,18 @@ through `GET /metrics`. Prometheus scrapes this endpoint from
 The HTTP duration histogram uses buckets of 5 ms, 10 ms, 25 ms, 50 ms, 100 ms,
 250 ms, 500 ms, 1 s, 2.5 s, 5 s, and 10 s.
 
-The operation counter currently records the login outcomes
-`success`, `invalid_credentials`, and `unavailable`. Registration,
-refresh-token, and logout tracing is present, but this outcome metric is
-currently scoped to login. The legacy success/failure counters remain for
-compatibility with existing queries. Known login outcome series and legacy
-counter series are initialized at zero so they are visible before the first
-matching event.
+The operation counter records outcomes for all four authentication operations:
+
+- `login`: `success`, `invalid_credentials`, `unavailable`
+- `register`: `success`, `invalid_email`, `invalid_password`,
+  `already_exists`, `unavailable`
+- `refresh`: `success`, `invalid_refresh_token`,
+  `token_reuse_detected`, `unavailable`
+- `logout`: `success`, `unavailable`
+
+Known outcome series for all four operations and the legacy counter series are
+initialized at zero so they are visible before the first matching event. The
+legacy success/failure counters remain for compatibility with existing queries.
 
 Use only bounded labels such as route templates, operation names, and outcome
 values. Never add email addresses, identity IDs, passwords, password hashes,
@@ -130,12 +135,22 @@ The provisioned dashboard contains these panels:
    `success`, `invalid_credentials`, and `unavailable`.
 5. **Failed Login Rate** — invalid-credential login attempts per second over
    a five-minute rate window.
+6. **Registration Outcomes** — current registration counters for
+   `success`, `invalid_email`, `invalid_password`, `already_exists`,
+   and `unavailable`.
+7. **Refresh Token Outcomes** — current refresh counters for `success`,
+   `invalid_refresh_token`, `token_reuse_detected`, and `unavailable`.
+8. **Logout Outcomes** — current logout counters for `success` and
+   `unavailable`.
 
-The login outcomes panel is an instant query so it displays one current value
-per outcome. The failed-login-rate panel is a range/time-series query so it
-shows how the rate changes over time. A zero rate means no new matching
-failures were observed during the evaluated interval; it does not mean the
-counter is unavailable.
+The login, registration, refresh-token, and logout outcome panels use instant
+queries so they display one current cumulative value per outcome. The
+failed-login-rate panel is a range/time-series query so it shows how the rate
+changes over time. A zero rate means no new matching failures were observed
+during the evaluated interval; it does not mean the counter is unavailable.
+Prometheus counters reset when the application process restarts, so the
+outcome panels show the current process counter values rather than lifetime
+totals across restarts.
 
 The dashboard provider allows UI editing, but changes made in Grafana are not
 automatically written back to the JSON file in Git. Keep the provisioned JSON
