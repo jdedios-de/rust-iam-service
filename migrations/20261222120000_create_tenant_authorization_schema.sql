@@ -195,7 +195,7 @@ SELECT m.identity_id, m.organization_id, r.id
 FROM identity_organizations m
 JOIN organizations o ON o.id = m.organization_id AND o.code = 'default'
 JOIN roles r ON r.code = 'USER'
-ON CONFLICT (identity_id, organization_id, role_id) DO NOTHING;
+ON CONFLICT (identity_id, organization_id, role_id) WHERE revoked_at IS NULL DO NOTHING;
 
 -- Intentionally no INSERT into platform_administrators. Platform-admin
 -- bootstrap must be an explicit, separately controlled operation.
