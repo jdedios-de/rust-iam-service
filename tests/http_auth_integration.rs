@@ -170,13 +170,13 @@ async fn build_test_app_state() -> (AppState, sqlx::PgPool) {
     (state, pool)
 }
 
-async fn authentication_metric_value(
-    client: &Client,
-    operation: &str,
-    outcome: &str,
-) -> u64 {
+async fn authentication_metric_value(client: &Client, operation: &str, outcome: &str) -> u64 {
     let response = client.get("/metrics").dispatch().await;
-    assert_eq!(response.status(), Status::Ok, "Metrics endpoint should respond");
+    assert_eq!(
+        response.status(),
+        Status::Ok,
+        "Metrics endpoint should respond"
+    );
 
     let body = response
         .into_string()
@@ -196,9 +196,7 @@ async fn authentication_metric_value(
         .and_then(|line| line.split_whitespace().last())
         .and_then(|value| value.parse::<u64>().ok())
         .unwrap_or_else(|| {
-            panic!(
-                "Missing authentication metric for operation={operation}, outcome={outcome}"
-            )
+            panic!("Missing authentication metric for operation={operation}, outcome={outcome}")
         })
 }
 
@@ -243,10 +241,13 @@ async fn http_authentication_flow_works() {
         Status::Ok,
         "Registration should succeed"
     );
-    assert!(authentication_metric_value(&client, "register", "success").await > register_success_before);
+    assert!(
+        authentication_metric_value(&client, "register", "success").await > register_success_before
+    );
 
     // 2. Duplicate registration should fail.
-    let register_duplicate_before = authentication_metric_value(&client, "register", "already_exists").await;
+    let register_duplicate_before =
+        authentication_metric_value(&client, "register", "already_exists").await;
     let duplicate_response = client
         .post("/api/v1/auth/register")
         .remote(TEST_REMOTE)
@@ -267,7 +268,10 @@ async fn http_authentication_flow_works() {
         Status::Conflict,
         "Duplicate registration should return 409"
     );
-    assert!(authentication_metric_value(&client, "register", "already_exists").await > register_duplicate_before);
+    assert!(
+        authentication_metric_value(&client, "register", "already_exists").await
+            > register_duplicate_before
+    );
 
     // 3. Login with correct credentials.
     let login_success_before = authentication_metric_value(&client, "login", "success").await;
@@ -313,7 +317,8 @@ async fn http_authentication_flow_works() {
     assert_eq!(login_body["user_id"], user_id.to_string());
 
     // 4. Login with incorrect password should fail.
-    let login_invalid_before = authentication_metric_value(&client, "login", "invalid_credentials").await;
+    let login_invalid_before =
+        authentication_metric_value(&client, "login", "invalid_credentials").await;
     let invalid_login_response = client
         .post("/api/v1/auth/login")
         .remote(TEST_REMOTE)
@@ -333,7 +338,10 @@ async fn http_authentication_flow_works() {
         Status::Unauthorized,
         "Incorrect password should return 401"
     );
-    assert!(authentication_metric_value(&client, "login", "invalid_credentials").await > login_invalid_before);
+    assert!(
+        authentication_metric_value(&client, "login", "invalid_credentials").await
+            > login_invalid_before
+    );
 
     // 5. Verify the valid token.
     let verification_response = client
@@ -392,7 +400,9 @@ async fn http_authentication_flow_works() {
         Status::Ok,
         "Refresh should succeed"
     );
-    assert!(authentication_metric_value(&client, "refresh", "success").await > refresh_success_before);
+    assert!(
+        authentication_metric_value(&client, "refresh", "success").await > refresh_success_before
+    );
 
     let refresh_body: Value = serde_json::from_str(
         &refresh_response
@@ -451,10 +461,13 @@ async fn http_authentication_flow_works() {
         Status::NoContent,
         "Logout should succeed"
     );
-    assert!(authentication_metric_value(&client, "logout", "success").await > logout_success_before);
+    assert!(
+        authentication_metric_value(&client, "logout", "success").await > logout_success_before
+    );
 
     // 11. The logged-out refresh token must no longer work.
-    let invalid_refresh_before = authentication_metric_value(&client, "refresh", "invalid_refresh_token").await;
+    let invalid_refresh_before =
+        authentication_metric_value(&client, "refresh", "invalid_refresh_token").await;
     let logged_out_refresh_response = client
         .post("/api/v1/auth/refresh")
         .header(ContentType::JSON)
@@ -472,10 +485,14 @@ async fn http_authentication_flow_works() {
         Status::Unauthorized,
         "A logged-out refresh token should be rejected"
     );
-    assert!(authentication_metric_value(&client, "refresh", "invalid_refresh_token").await > invalid_refresh_before);
+    assert!(
+        authentication_metric_value(&client, "refresh", "invalid_refresh_token").await
+            > invalid_refresh_before
+    );
 
     // 12. Reusing the original refresh token should be rejected.
-    let token_reuse_before = authentication_metric_value(&client, "refresh", "token_reuse_detected").await;
+    let token_reuse_before =
+        authentication_metric_value(&client, "refresh", "token_reuse_detected").await;
     let reuse_response = client
         .post("/api/v1/auth/refresh")
         .header(ContentType::JSON)
@@ -493,7 +510,10 @@ async fn http_authentication_flow_works() {
         Status::Unauthorized,
         "Reusing an old refresh token should return 401"
     );
-    assert!(authentication_metric_value(&client, "refresh", "token_reuse_detected").await > token_reuse_before);
+    assert!(
+        authentication_metric_value(&client, "refresh", "token_reuse_detected").await
+            > token_reuse_before
+    );
 
     // 13. The reuse detection should revoke the entire token family.
     let revoked_family_response = client
