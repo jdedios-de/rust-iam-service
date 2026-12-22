@@ -181,6 +181,17 @@ async fn audit_request_id(pool: &sqlx::PgPool, event_type: &str, request_id: &st
     .expect("Audit event should contain the request ID")
 }
 
+async fn audit_event_exists(pool: &sqlx::PgPool, event_type: &str, request_id: &str) -> bool {
+    sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM security_audit_log WHERE event_type = $1 AND request_id = $2)",
+    )
+    .bind(event_type)
+    .bind(request_id)
+    .fetch_one(pool)
+    .await
+    .expect("Audit event lookup should succeed")
+}
+
 async fn authentication_metric_value(client: &Client, operation: &str, outcome: &str) -> u64 {
     let response = client.get("/metrics").dispatch().await;
     assert_eq!(
@@ -431,8 +442,10 @@ async fn http_authentication_flow_works() {
 
     // 8. Refresh the tokens.
     let refresh_success_before = authentication_metric_value(&client, "refresh", "success").await;
+    let refresh_request_id = format!("refresh-{}", Uuid::new_v4());
     let refresh_response = client
         .post("/api/v1/auth/refresh")
+        .header(Header::new("x-request-id", refresh_request_id.clone()))
         .header(ContentType::JSON)
         .body(
             json!({
@@ -443,11 +456,8 @@ async fn http_authentication_flow_works() {
         .dispatch()
         .await;
 
-    assert_eq!(
-        refresh_response.status(),
-        Status::Ok,
-        "Refresh should succeed"
-    );
+    assert_eq!(refresh_response.status(), Status::Ok, "Refresh should succeed");
+    assert!(audit_event_exists(&database, "identity.refresh.succeeded", &refresh_request_id).await);
     assert!(
         authentication_metric_value(&client, "refresh", "success").await > refresh_success_before
     );
@@ -492,8 +502,10 @@ async fn http_authentication_flow_works() {
 
     // 10. Log out and revoke the newly issued refresh token.
     let logout_success_before = authentication_metric_value(&client, "logout", "success").await;
+    let logout_request_id = format!("logout-{}", Uuid::new_v4());
     let logout_response = client
         .post("/api/v1/auth/logout")
+        .header(Header::new("x-request-id", logout_request_id.clone()))
         .header(ContentType::JSON)
         .body(
             json!({
@@ -504,11 +516,8 @@ async fn http_authentication_flow_works() {
         .dispatch()
         .await;
 
-    assert_eq!(
-        logout_response.status(),
-        Status::NoContent,
-        "Logout should succeed"
-    );
+    assert_eq!(logout_response.status(), Status::NoContent, "Logout should succeed");
+    assert!(audit_event_exists(&database, "identity.logout.succeeded", &logout_request_id).await);
     assert!(
         authentication_metric_value(&client, "logout", "success").await > logout_success_before
     );
@@ -516,8 +525,10 @@ async fn http_authentication_flow_works() {
     // 11. The logged-out refresh token must no longer work.
     let invalid_refresh_before =
         authentication_metric_value(&client, "refresh", "invalid_refresh_token").await;
+    let invalid_refresh_request_id = format!("refresh-invalid-{}", Uuid::new_v4());
     let logged_out_refresh_response = client
         .post("/api/v1/auth/refresh")
+        .header(Header::new("x-request-id", invalid_refresh_request_id.clone()))
         .header(ContentType::JSON)
         .body(
             json!({
@@ -528,11 +539,9 @@ async fn http_authentication_flow_works() {
         .dispatch()
         .await;
 
-    assert_eq!(
-        logged_out_refresh_response.status(),
-        Status::Unauthorized,
-        "A logged-out refresh token should be rejected"
-    );
+    assert_eq!(logged_out_refresh_response.status(), Status::Unauthorized,
+        "A logged-out refresh token should be rejected");
+    assert!(audit_event_exists(&database, "identity.refresh.failed", &invalid_refresh_request_id).await);
     assert!(
         authentication_metric_value(&client, "refresh", "invalid_refresh_token").await
             > invalid_refresh_before
@@ -541,8 +550,10 @@ async fn http_authentication_flow_works() {
     // 12. Reusing the original refresh token should be rejected.
     let token_reuse_before =
         authentication_metric_value(&client, "refresh", "token_reuse_detected").await;
+    let reuse_request_id = format!("refresh-reuse-{}", Uuid::new_v4());
     let reuse_response = client
         .post("/api/v1/auth/refresh")
+        .header(Header::new("x-request-id", reuse_request_id.clone()))
         .header(ContentType::JSON)
         .body(
             json!({
@@ -553,11 +564,9 @@ async fn http_authentication_flow_works() {
         .dispatch()
         .await;
 
-    assert_eq!(
-        reuse_response.status(),
-        Status::Unauthorized,
-        "Reusing an old refresh token should return 401"
-    );
+    assert_eq!(reuse_response.status(), Status::Unauthorized,
+        "Reusing an old refresh token should return 401");
+    assert!(audit_event_exists(&database, "identity.refresh_token.reuse_detected", &reuse_request_id).await);
     assert!(
         authentication_metric_value(&client, "refresh", "token_reuse_detected").await
             > token_reuse_before
@@ -622,8 +631,10 @@ async fn http_authentication_flow_works() {
     // 15. Change the password using the authenticated access token.
     let new_password = "NewStrongPassword456!";
 
+    let password_change_request_id = format!("password-change-{}", Uuid::new_v4());
     let change_password_response = client
         .post("/api/v1/auth/change-password")
+        .header(Header::new("x-request-id", password_change_request_id.clone()))
         .header(ContentType::JSON)
         .header(Header::new(
             "Authorization",
@@ -639,11 +650,8 @@ async fn http_authentication_flow_works() {
         .dispatch()
         .await;
 
-    assert_eq!(
-        change_password_response.status(),
-        Status::NoContent,
-        "Password change should succeed"
-    );
+    assert_eq!(change_password_response.status(), Status::NoContent, "Password change should succeed");
+    assert!(audit_event_exists(&database, "identity.password.changed", &password_change_request_id).await);
 
     // 16. The refresh token issued before the password change must be rejected.
     let revoked_refresh_response = client
