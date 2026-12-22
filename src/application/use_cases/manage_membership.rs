@@ -148,10 +148,7 @@ mod tests {
         let result = use_case.change_identity_status(identity_change("  ")).await;
 
         assert!(matches!(result, Err(ManageMembershipError::InvalidReason)));
-        assert_eq!(
-            use_case.repository.identity_calls.load(Ordering::SeqCst),
-            0
-        );
+        assert_eq!(use_case.repository.identity_calls.load(Ordering::SeqCst), 0);
     }
 
     #[tokio::test]
