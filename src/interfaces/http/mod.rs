@@ -1,4 +1,5 @@
 pub mod app_state;
+pub mod authorization;
 pub mod client_ip;
 pub mod dto;
 pub mod metrics;

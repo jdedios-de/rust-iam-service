@@ -1,5 +1,7 @@
 use std::sync::Arc;
 
+use crate::application::ports::authorization_repository::AuthorizationRepository;
+
 use crate::application::use_cases::{
     authenticate_identity::AuthenticateIdentity, change_password::ChangePassword,
     logout_identity::LogoutIdentity, refresh_identity::RefreshIdentity,
@@ -46,6 +48,7 @@ pub type ChangePasswordUseCase = ChangePassword<
 >;
 
 pub struct AppState {
+    pub authorization_repository: Arc<dyn AuthorizationRepository>,
     pub register_identity: Arc<RegistrationUseCase>,
     pub authenticate_identity: Arc<AuthenticationUseCase>,
     pub refresh_identity: Arc<RefreshUseCase>,
