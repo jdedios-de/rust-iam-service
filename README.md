@@ -74,7 +74,7 @@ It includes Docker Compose deployment with Nginx as a reverse proxy and GitHub A
 - HTTP request correlation with validated or generated `x-request-id` values.
 - W3C `traceparent` validation and request/response propagation.
 - PostgreSQL security audit events protected by a SHA-256 hash chain and append-only triggers.
-- Current audit events: successful registration, successful login, and failed login, correlated with the HTTP request ID.
+- Audit events cover successful registration and login, failed login, refresh success and failure, refresh-token reuse detection, logout, and password-change success and failure. Events are correlated with the HTTP request ID.
 - Prometheus `/metrics` endpoint exposing HTTP request counters, request-duration histograms, and authentication success/failure counters.
 - OpenTelemetry SDK with an OTLP/gRPC exporter sending spans to the OpenTelemetry Collector.
 - Grafana Tempo for trace storage and querying.
@@ -229,7 +229,7 @@ The `AuditLogger` writes through the PostgreSQL function `append_security_audit_
 SELECT verify_security_audit_chain();
 ```
 
-The current HTTP authentication integration records successful registration, successful login, and failed login. Each event stores the request ID exposed by the HTTP request guard; this is the validated incoming `x-request-id` or a generated UUID when the supplied value is missing or invalid. Refresh, logout, password changes, and refresh-token reuse are not yet covered by audit events.
+The HTTP authentication integration records successful registration and login, failed login, refresh success and failure, refresh-token reuse detection, logout, and password-change success and failure. Each event stores the request ID exposed by the HTTP request guard; this is the validated incoming `x-request-id` or a generated UUID when the supplied value is missing or invalid. Logout events intentionally do not disclose whether a supplied token existed, preserving the endpoint's idempotent behavior.
 
 Do not include credentials or token values in audit details. The migration revokes direct mutation privileges from `PUBLIC` and grants append-function execution to recognized application roles when present. This is tamper-evident rather than immutable against a database owner or superuser, who can alter triggers or schema. For stronger retention guarantees, export records to independently administered immutable/WORM storage.
 
