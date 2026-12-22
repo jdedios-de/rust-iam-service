@@ -54,6 +54,7 @@ pub struct ObservabilityFairing;
 
 pub struct RequestTraceSpan {
     pub(crate) span: tracing::Span,
+    pub(crate) request_id: String,
 }
 
 #[rocket::async_trait]
@@ -61,8 +62,10 @@ impl<'r> FromRequest<'r> for RequestTraceSpan {
     type Error = ();
 
     async fn from_request(request: &'r Request<'_>) -> Outcome<Self, Self::Error> {
+        let context = ObservabilityFairing::context(request);
         Outcome::Success(Self {
-            span: ObservabilityFairing::context(request).span,
+            span: context.span,
+            request_id: context.request_id,
         })
     }
 }
