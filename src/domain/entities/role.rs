@@ -8,9 +8,17 @@ pub struct Role {
 
 impl Role {
     pub fn new(code: RoleCode, description: impl Into<String>) -> Self {
-        Self { code, description: description.into() }
+        Self {
+            code,
+            description: description.into(),
+        }
     }
 
-    pub fn code(&self) -> RoleCode { self.code }
-    pub fn description(&self) -> &str { &self.description }
+    pub fn code(&self) -> RoleCode {
+        self.code
+    }
+
+    pub fn description(&self) -> &str {
+        &self.description
+    }
 }
