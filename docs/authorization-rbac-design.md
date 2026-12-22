@@ -2,7 +2,7 @@
 
 **Status:** Proposed design — not implemented  
 **Scope:** Design for the first role-based access control (RBAC) version  
-**Last reviewed against:** `main` at `a32455842818a77df8fd75c2bc527384c49a1ac3`
+**Last reviewed against:** `main` at `b727c832826b74afbeeb991d4574f2a32209fe19`
 
 This document proposes how authorization should fit the existing Rust IAM service. It is intentionally a design document: it does not add database migrations, application code, routes, or runtime behavior. The decisions below should be reviewed before implementation begins.
 
@@ -30,14 +30,14 @@ RBAC will add authorization without moving business rules into Rocket handlers o
 | Assignment model | Roles are assigned to identities |
 | Authorization model | Role-based access control (RBAC), expressed as named permissions |
 | Permission catalogue | Defined and seeded by migrations; no API for creating arbitrary permission codes in v1 |
-| Role catalogue | `USER`, `ADMIN`, and `SUPER_ADMIN`, seeded by migrations |
+| Tenant role catalogue | `USER` and `ADMIN`, seeded by migrations; platform `SUPER_ADMIN` grants are stored separately |
 | Registration | Every new identity receives `USER` on the server side |
 | Existing identities | Receive `USER` during the RBAC migration |
 | Role inheritance | None implicit; each role receives explicit permission mappings |
 | Permission lookup | Read current permissions from PostgreSQL on each protected request initially |
 | Revocation | Database changes take effect on the next authorization check; do not rely on stale JWT role claims |
 | Administrative audit | Role and permission assignment changes must be audited atomically with the change |
-| Scope | Tenant-aware target architecture; v1 operates in one default organization using the same tenant-scoped schema |
+| Scope | Tenant-aware target architecture; v1 operates in one default organization using the same tenant-scoped schema |\n| Incident Investigator | Separate Python application; read-only evidence access through Prometheus, Tempo, sanitized logs, deployment metadata, and explicit diagnostic APIs; no direct PostgreSQL/Redis access |
 
 These are proposed defaults, not existing behavior.
 
@@ -92,7 +92,7 @@ A `SUPER_ADMIN` is not automatically more powerful because of a hard-coded rank 
 
 ### Role assignment constraints
 
-`USER` and `ADMIN` assignments are scoped to an organization. `SUPER_ADMIN` is reserved for explicitly approved platform-level administration and is not an ordinary tenant role. Tenant administrators must never acquire platform-wide authority.
+`USER` and `ADMIN` assignments are scoped to an organization. Platform `SUPER_ADMIN` is a separate platform-level grant stored in `platform_administrators`, not an ordinary tenant role. Tenant administrators must never acquire platform-wide authority.
 
 - Public registration always assigns `USER` on the server. A request-body `role`, `is_admin`, or equivalent field must be ignored or rejected; it must never grant privileges.
 - No public endpoint may create the first `SUPER_ADMIN`.
@@ -108,7 +108,7 @@ Permissions describe actions, not role names. API handlers/use cases ask for a p
 
 The following is the proposed initial catalogue:
 
-| Permission code | Meaning | USER | ADMIN | SUPER_ADMIN |
+| Permission code | Meaning | USER | ADMIN | Platform SUPER_ADMIN |
 |---|---|:---:|:---:|:---:|
 | `identity:read:self` | Read the authenticated identity's own permitted profile fields | Yes | Yes | Yes |
 | `identity:update:self` | Update the authenticated identity's permitted profile fields | Yes | Yes | Yes |
@@ -221,13 +221,13 @@ identities ----< identity_organizations >---- organizations
                          v
                     permissions
 
-Platform administrator grants are separate from tenant-scoped identity_roles.
+platform_administrators contains platform `SUPER_ADMIN` grants and is separate from tenant-scoped identity_roles.
 ```
 
 The migration should:
 1. Create the organization, membership, role, permission, and join tables with tenant-safe constraints.
 2. Create one default organization for the initial single-organization deployment.
-3. Seed tenant roles (`USER`, `ADMIN`) and the v1 permission catalogue; create the separate platform-administrator assignment structure.
+3. Seed tenant roles (`USER`, `ADMIN`) and the v1 permission catalogue; create the separate `platform_administrators` table without automatically granting a platform administrator.
 4. Map tenant permissions to tenant roles according to the matrix above.
 5. Add every existing identity to the default organization and assign `USER` there.
 6. Ensure future registration creates the default-organization membership and assigns `USER` in the same database transaction that creates the identity and password credential.
@@ -242,7 +242,7 @@ For a protected endpoint, the intended flow is:
 2. Verify its signature, issuer, and expiration using the existing token-verification service.
 3. Obtain the authenticated `identity_id` from the verified token; never trust an identity ID from an unverified request field.
 4. Confirm that the identity exists and is currently `Active`. `Locked` and `Disabled` identities must not gain access merely because an access token has not expired.
-5. Load the identity's current role/permission set from PostgreSQL.
+5. Resolve and validate the requested organization context; confirm the organization and the identity's membership are active.\n6. Load the identity's current tenant role/permission set for that organization from PostgreSQL. For platform-only operations, separately verify an active `platform_administrators` grant. 
 6. Check the permission required by the endpoint.
 7. For self-service operations, separately enforce that the target identity is the authenticated identity.
 8. Execute the application use case.
@@ -264,7 +264,7 @@ Suppose identity A has role `USER` and sends a request to read identity B.
 - The service returns `403 Forbidden`.
 - Identity A cannot bypass the check by changing a request parameter to identity B's ID.
 
-If identity A is later assigned `ADMIN` in Organization X, the next request in Organization X sees the new database assignment and can pass the `identity:read:any` check there. It remains a `USER` in Organization Y. No new JWT is required.
+If identity A is later assigned `ADMIN` in Organization X, the next request in Organization X sees the new database assignment and can pass the `identity:read:any` check there. It remains a `USER` in Organization Y. No new JWT is required. A tenant `ADMIN` assignment never creates a platform `SUPER_ADMIN` grant.
 
 ## 7. Where this fits in Clean Architecture
 
@@ -355,7 +355,7 @@ Each PR should include focused tests and pass the repository CI checks: formatti
 
 The following questions should be resolved during design review:
 
-1. **Tenant model and initial rollout:** adopt tenant-scoped membership and roles as the target architecture. The first deployment uses one default organization, so the product can remain operationally single-organization while the schema and authorization checks are tenant-aware.
+1. **Tenant model and initial rollout:** accepted — use tenant-scoped membership and roles, initially with one default organization.\n2. **Incident Investigator boundary:** accepted — a separate Python application with read-only access to approved observability/diagnostic sources; no direct PostgreSQL or Redis access.
 2. **ADMIN status authority:** confirm that ADMIN may lock, disable, and reactivate identities, but may not manage roles.
 3. **SUPER_ADMIN bootstrap:** choose the exact operational mechanism and operator authorization.
 4. **Profile fields:** define which fields `identity:update:self` may change; email changes need their own verification/security flow.
