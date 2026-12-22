@@ -888,9 +888,11 @@ docker compose down -v
 
 ### HTTPS Production Note
 
-The supplied Compose configuration publishes ports 80 and 443, but publishing port 443 alone does not configure TLS.
+The supplied Compose configuration is intended for local development. Host-published application and observability ports are bound to loopback (`127.0.0.1`) so they are not exposed on external network interfaces by default. The Nginx development proxy listens on localhost port 80 only; no TLS listener is configured.
 
-Before production deployment, configure an Nginx TLS server block, certificates, HTTP-to-HTTPS redirection and secure certificate renewal.
+Prometheus scrapes the application's `/metrics` endpoint over the private Compose telemetry network. Nginx deliberately returns `404` for `/metrics`, preventing the metrics endpoint from being exposed through the HTTP proxy.
+
+Before production deployment, explicitly configure network ingress, authentication for administrative interfaces, TLS certificates, HTTP-to-HTTPS redirection, secure certificate renewal, and appropriate telemetry ingestion controls. Do not treat the local Compose bindings as a production ingress configuration.
 
 ---
 
