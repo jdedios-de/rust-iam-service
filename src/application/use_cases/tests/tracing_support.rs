@@ -50,16 +50,13 @@ where
         let mut fields = HashMap::new();
         attributes.record(&mut FieldVisitor(&mut fields));
 
-        self.spans
-            .lock()
-            .expect("span capture lock")
-            .insert(
-                id.clone().into_u64(),
-                CapturedSpan {
-                    name: attributes.metadata().name().to_owned(),
-                    fields,
-                },
-            );
+        self.spans.lock().expect("span capture lock").insert(
+            id.clone().into_u64(),
+            CapturedSpan {
+                name: attributes.metadata().name().to_owned(),
+                fields,
+            },
+        );
     }
 
     fn on_record(
