@@ -10,6 +10,8 @@ use crate::application::ports::{
     },
     refresh_token_repository::{RefreshTokenRepository, RefreshTokenRepositoryError},
 };
+use super::tracing_support::{assert_span_outcome, capture_spans};
+
 use crate::application::use_cases::logout_identity::{LogoutIdentity, LogoutIdentityCommand};
 use crate::domain::{
     entities::refresh_token::RefreshToken, value_objects::identity_id::IdentityId,
@@ -124,13 +126,19 @@ async fn logout_revokes_refresh_token() {
         FakeGenerator,
     );
 
-    let result = use_case
-        .execute(LogoutIdentityCommand {
-            refresh_token: raw_token.to_string(),
-        })
-        .await;
+    let (result, spans) = capture_spans(async {
+        use_case
+            .execute(LogoutIdentityCommand {
+                refresh_token: raw_token.to_string(),
+            })
+            .await
+    })
+    .await;
 
     assert!(result.is_ok());
+    assert_span_outcome(&spans, "logout_identity", "success");
+    assert_span_outcome(&spans, "refresh_token.lookup", "success");
+    assert_span_outcome(&spans, "refresh_token.revoke", "success");
 
     let stored_tokens = tokens.lock().unwrap();
 
