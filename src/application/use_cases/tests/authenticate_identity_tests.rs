@@ -21,6 +21,8 @@ use crate::application::ports::{
     password_hasher::{PasswordHasher, PasswordHasherError},
 };
 
+use super::tracing_support::{assert_span_outcome, capture_spans};
+
 use crate::application::use_cases::authenticate_identity::{
     AuthenticateIdentity, AuthenticateIdentityCommand, AuthenticateIdentityError,
     AuthenticationTokenDependencies,
@@ -253,18 +255,28 @@ async fn create_authentication_use_case_with_status(
     )
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "current_thread")]
 async fn authentication_succeeds_with_valid_credentials() {
     let use_case = create_authentication_use_case().await;
 
-    let result = use_case
-        .execute(AuthenticateIdentityCommand {
-            email: "test@example.com".to_string(),
-            password: "correct-password".to_string(),
-        })
-        .await;
+    let (result, spans) = capture_spans(async {
+        use_case
+            .execute(AuthenticateIdentityCommand {
+                email: "test@example.com".to_string(),
+                password: "correct-password".to_string(),
+            })
+            .await
+    })
+    .await;
 
     assert!(result.is_ok());
+    assert_span_outcome(&spans, "authenticate_identity", "success");
+    assert_span_outcome(&spans, "identity.lookup", "success");
+    assert_span_outcome(&spans, "credential.lookup", "success");
+    assert_span_outcome(&spans, "password.verify", "success");
+    assert_span_outcome(&spans, "access_token.generate", "success");
+    assert_span_outcome(&spans, "refresh_token.generate", "success");
+    assert_span_outcome(&spans, "refresh_token.save", "success");
 
     let authentication = result.unwrap();
 
@@ -272,21 +284,37 @@ async fn authentication_succeeds_with_valid_credentials() {
     assert_ne!(authentication.user_id, Uuid::nil());
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "current_thread")]
 async fn authentication_rejects_incorrect_password() {
     let use_case = create_authentication_use_case().await;
 
-    let result = use_case
-        .execute(AuthenticateIdentityCommand {
-            email: "test@example.com".to_string(),
-            password: "wrong-password".to_string(),
-        })
-        .await;
+    let (result, spans) = capture_spans(async {
+        use_case
+            .execute(AuthenticateIdentityCommand {
+                email: "test@example.com".to_string(),
+                password: "wrong-password".to_string(),
+            })
+            .await
+    })
+    .await;
 
     assert!(matches!(
         result,
         Err(AuthenticateIdentityError::InvalidCredentials)
     ));
+    assert_span_outcome(&spans, "authenticate_identity", "invalid_credentials");
+    assert_span_outcome(&spans, "password.verify", "invalid_credentials");
+    assert!(
+        !spans
+            .iter()
+            .any(|span| span.name == "access_token.generate")
+    );
+    assert!(
+        !spans
+            .iter()
+            .any(|span| span.name == "refresh_token.generate")
+    );
+    assert!(!spans.iter().any(|span| span.name == "refresh_token.save"));
 }
 
 #[tokio::test]

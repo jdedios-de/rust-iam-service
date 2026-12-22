@@ -3,6 +3,8 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 
+use tracing_support::{assert_span_outcome, capture_spans};
+
 use crate::application::use_cases::register_identity::{
     RegisterIdentity, RegisterIdentityCommand, RegisterIdentityError,
 };
@@ -74,7 +76,7 @@ async fn registration_rejects_short_password() {
     assert!(!was_called.load(Ordering::SeqCst));
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "current_thread")]
 async fn registration_succeeds_with_valid_data() {
     let was_called = Arc::new(AtomicBool::new(false));
 
@@ -91,9 +93,12 @@ async fn registration_succeeds_with_valid_data() {
         password: "correct-horse-battery".to_string(),
     };
 
-    let result = use_case.execute(command).await;
+    let (result, spans) = capture_spans(use_case.execute(command)).await;
 
     assert!(result.is_ok());
+    assert_span_outcome(&spans, "register_identity", "success");
+    assert_span_outcome(&spans, "password.hash", "success");
+    assert_span_outcome(&spans, "identity.persist", "success");
 
     let registration = result.unwrap();
 
@@ -139,7 +144,7 @@ impl RegistrationTransaction for DuplicateRegistrationTransaction {
     }
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "current_thread")]
 async fn registration_rejects_duplicate_identity() {
     let use_case = RegisterIdentity::new(DuplicateRegistrationTransaction, FakePasswordHasher);
 
@@ -149,15 +154,20 @@ async fn registration_rejects_duplicate_identity() {
         password: "correct-horse-battery".to_string(),
     };
 
-    let result = use_case.execute(command).await;
+    let (result, spans) = capture_spans(use_case.execute(command)).await;
 
     assert!(matches!(
         result,
         Err(RegisterIdentityError::IdentityAlreadyExists)
     ));
+    assert_span_outcome(&spans, "register_identity", "already_exists");
+    assert_span_outcome(&spans, "password.hash", "success");
+    assert_span_outcome(&spans, "identity.persist", "already_exists");
 }
 
 mod authenticate_identity_tests;
 mod change_password_tests;
 mod logout_identity_tests;
 mod refresh_identity_tests;
+
+mod tracing_support;

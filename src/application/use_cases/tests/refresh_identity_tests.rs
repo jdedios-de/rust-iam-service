@@ -4,6 +4,7 @@ use sha2::{Digest, Sha256};
 use std::sync::Mutex;
 use uuid::Uuid;
 
+use super::tracing_support::{assert_span_outcome, capture_spans};
 use crate::application::ports::{
     identity_repository::{IdentityRepository, IdentityRepositoryError},
     refresh_token_generator::{
@@ -12,6 +13,7 @@ use crate::application::ports::{
     refresh_token_repository::{RefreshTokenRepository, RefreshTokenRepositoryError},
     token_issuer::{TokenIssuer, TokenIssuerError},
 };
+
 use crate::application::use_cases::refresh_identity::{
     RefreshIdentity, RefreshIdentityCommand, RefreshIdentityError,
 };
@@ -280,13 +282,22 @@ fn create_active_use_case() -> (TestUseCase, String) {
 async fn refresh_succeeds_with_valid_token() {
     let (use_case, raw_token) = create_active_use_case();
 
-    let result = use_case
-        .execute(RefreshIdentityCommand {
-            refresh_token: raw_token,
-        })
-        .await;
+    let (result, spans) = capture_spans(async {
+        use_case
+            .execute(RefreshIdentityCommand {
+                refresh_token: raw_token,
+            })
+            .await
+    })
+    .await;
 
     assert!(result.is_ok());
+    assert_span_outcome(&spans, "refresh_identity", "success");
+    assert_span_outcome(&spans, "refresh_token.lookup", "success");
+    assert_span_outcome(&spans, "identity.lookup", "success");
+    assert_span_outcome(&spans, "refresh_token.generate", "success");
+    assert_span_outcome(&spans, "access_token.generate", "success");
+    assert_span_outcome(&spans, "refresh_token.rotate", "success");
 
     let result = result.unwrap();
 
@@ -378,14 +389,19 @@ async fn reusing_rotated_token_detects_reuse() {
     assert!(first_result.is_ok());
 
     // Second request reuses the original token.
-    let second_result = use_case
-        .execute(RefreshIdentityCommand {
-            refresh_token: raw_token,
-        })
-        .await;
+    let (second_result, spans) = capture_spans(async {
+        use_case
+            .execute(RefreshIdentityCommand {
+                refresh_token: raw_token,
+            })
+            .await
+    })
+    .await;
 
     assert!(matches!(
         second_result,
         Err(RefreshIdentityError::TokenReuseDetected)
     ));
+    assert_span_outcome(&spans, "refresh_identity", "token_reuse_detected");
+    assert_span_outcome(&spans, "refresh_token.rotate", "token_reuse_detected");
 }
