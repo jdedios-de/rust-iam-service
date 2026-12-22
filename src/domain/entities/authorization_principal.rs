@@ -48,7 +48,6 @@ impl AuthorizationPrincipal {
     }
 
     pub fn has_permission(&self, permission: PermissionCode) -> bool {
-        permission.scope() == PermissionScope::Tenant
-            && self.permissions.contains(&permission)
+        permission.scope() == PermissionScope::Tenant && self.permissions.contains(&permission)
     }
 }
