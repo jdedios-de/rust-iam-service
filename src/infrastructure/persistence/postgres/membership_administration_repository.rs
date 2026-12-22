@@ -300,15 +300,27 @@ impl MembershipAdministrationRepository for PostgresMembershipAdministrationRepo
             return Err(MembershipAdministrationError::NotFound);
         }
 
-        let target_exists: bool = sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM identities WHERE id = $1)",
+        let target_status: Option<String> = sqlx::query_scalar(
+            "SELECT status FROM identities WHERE id = $1 FOR UPDATE",
+        )
+        .bind(change.target_id.as_uuid())
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(|_| MembershipAdministrationError::Persistence)?;
+        if target_status.is_none() {
+            return Err(MembershipAdministrationError::NotFound);
+        }
+
+        let target_is_platform_admin: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM platform_administrators WHERE identity_id = $1)",
         )
         .bind(change.target_id.as_uuid())
         .fetch_one(&mut *tx)
         .await
         .map_err(|_| MembershipAdministrationError::Persistence)?;
-        if !target_exists {
-            return Err(MembershipAdministrationError::NotFound);
+        let platform_actor = actor_is_platform_admin(&mut tx, change.actor_id.as_uuid()).await?;
+        if target_is_platform_admin && !platform_actor {
+            return Err(MembershipAdministrationError::Forbidden);
         }
 
         let old_status: Option<String> = sqlx::query_scalar(
@@ -382,7 +394,7 @@ impl MembershipAdministrationRepository for PostgresMembershipAdministrationRepo
             .execute(&mut *tx)
             .await
             .map_err(|_| MembershipAdministrationError::Persistence)?;
-            if old_status.is_none() && user_role.rows_affected() != 1 {
+            if user_role.rows_affected() != 1 {
                 return Err(MembershipAdministrationError::Persistence);
             }
         } else {
