@@ -456,7 +456,11 @@ async fn http_authentication_flow_works() {
         .dispatch()
         .await;
 
-    assert_eq!(refresh_response.status(), Status::Ok, "Refresh should succeed");
+    assert_eq!(
+        refresh_response.status(),
+        Status::Ok,
+        "Refresh should succeed"
+    );
     assert!(audit_event_exists(&database, "identity.refresh.succeeded", &refresh_request_id).await);
     assert!(
         authentication_metric_value(&client, "refresh", "success").await > refresh_success_before
@@ -516,7 +520,11 @@ async fn http_authentication_flow_works() {
         .dispatch()
         .await;
 
-    assert_eq!(logout_response.status(), Status::NoContent, "Logout should succeed");
+    assert_eq!(
+        logout_response.status(),
+        Status::NoContent,
+        "Logout should succeed"
+    );
     assert!(audit_event_exists(&database, "identity.logout.succeeded", &logout_request_id).await);
     assert!(
         authentication_metric_value(&client, "logout", "success").await > logout_success_before
@@ -528,7 +536,10 @@ async fn http_authentication_flow_works() {
     let invalid_refresh_request_id = format!("refresh-invalid-{}", Uuid::new_v4());
     let logged_out_refresh_response = client
         .post("/api/v1/auth/refresh")
-        .header(Header::new("x-request-id", invalid_refresh_request_id.clone()))
+        .header(Header::new(
+            "x-request-id",
+            invalid_refresh_request_id.clone(),
+        ))
         .header(ContentType::JSON)
         .body(
             json!({
@@ -539,9 +550,19 @@ async fn http_authentication_flow_works() {
         .dispatch()
         .await;
 
-    assert_eq!(logged_out_refresh_response.status(), Status::Unauthorized,
-        "A logged-out refresh token should be rejected");
-    assert!(audit_event_exists(&database, "identity.refresh.failed", &invalid_refresh_request_id).await);
+    assert_eq!(
+        logged_out_refresh_response.status(),
+        Status::Unauthorized,
+        "A logged-out refresh token should be rejected"
+    );
+    assert!(
+        audit_event_exists(
+            &database,
+            "identity.refresh.failed",
+            &invalid_refresh_request_id
+        )
+        .await
+    );
     assert!(
         authentication_metric_value(&client, "refresh", "invalid_refresh_token").await
             > invalid_refresh_before
@@ -564,9 +585,19 @@ async fn http_authentication_flow_works() {
         .dispatch()
         .await;
 
-    assert_eq!(reuse_response.status(), Status::Unauthorized,
-        "Reusing an old refresh token should return 401");
-    assert!(audit_event_exists(&database, "identity.refresh_token.reuse_detected", &reuse_request_id).await);
+    assert_eq!(
+        reuse_response.status(),
+        Status::Unauthorized,
+        "Reusing an old refresh token should return 401"
+    );
+    assert!(
+        audit_event_exists(
+            &database,
+            "identity.refresh_token.reuse_detected",
+            &reuse_request_id
+        )
+        .await
+    );
     assert!(
         authentication_metric_value(&client, "refresh", "token_reuse_detected").await
             > token_reuse_before
@@ -634,7 +665,10 @@ async fn http_authentication_flow_works() {
     let password_change_request_id = format!("password-change-{}", Uuid::new_v4());
     let change_password_response = client
         .post("/api/v1/auth/change-password")
-        .header(Header::new("x-request-id", password_change_request_id.clone()))
+        .header(Header::new(
+            "x-request-id",
+            password_change_request_id.clone(),
+        ))
         .header(ContentType::JSON)
         .header(Header::new(
             "Authorization",
@@ -650,14 +684,28 @@ async fn http_authentication_flow_works() {
         .dispatch()
         .await;
 
-    assert_eq!(change_password_response.status(), Status::NoContent, "Password change should succeed");
-    assert!(audit_event_exists(&database, "identity.password.changed", &password_change_request_id).await);
+    assert_eq!(
+        change_password_response.status(),
+        Status::NoContent,
+        "Password change should succeed"
+    );
+    assert!(
+        audit_event_exists(
+            &database,
+            "identity.password.changed",
+            &password_change_request_id
+        )
+        .await
+    );
 
     // A failed password change is also audited without storing either password.
     let failed_password_change_request_id = format!("password-change-failed-{}", Uuid::new_v4());
     let failed_password_change_response = client
         .post("/api/v1/auth/change-password")
-        .header(Header::new("x-request-id", failed_password_change_request_id.clone()))
+        .header(Header::new(
+            "x-request-id",
+            failed_password_change_request_id.clone(),
+        ))
         .header(ContentType::JSON)
         .header(Header::new(
             "Authorization",
@@ -673,12 +721,18 @@ async fn http_authentication_flow_works() {
         .dispatch()
         .await;
 
-    assert_eq!(failed_password_change_response.status(), Status::Unauthorized);
-    assert!(audit_event_exists(
-        &database,
-        "identity.password.change_failed",
-        &failed_password_change_request_id
-    ).await);
+    assert_eq!(
+        failed_password_change_response.status(),
+        Status::Unauthorized
+    );
+    assert!(
+        audit_event_exists(
+            &database,
+            "identity.password.change_failed",
+            &failed_password_change_request_id
+        )
+        .await
+    );
 
     // 16. The refresh token issued before the password change must be rejected.
     let revoked_refresh_response = client
@@ -745,7 +799,10 @@ async fn http_authentication_flow_works() {
         .fetch_one(&database)
         .await
         .expect("Audit hash-chain verification should execute");
-    assert!(audit_chain_valid, "Audit hash chain should remain valid after authentication events");
+    assert!(
+        audit_chain_valid,
+        "Audit hash chain should remain valid after authentication events"
+    );
 }
 
 #[tokio::test]
