@@ -72,7 +72,7 @@ Intended capabilities:
 An operational administrator.
 
 Intended capabilities:
-- Read identity records across the service.
+- Read identity records within its active organization, subject to field-level disclosure rules.
 - Perform explicitly permitted identity status operations, such as locking, disabling, or reactivating an identity.
 - Read the role catalogue and role assignments where the API exposes them.
 - Cannot grant or revoke roles.
@@ -89,7 +89,7 @@ Intended capabilities:
 - Manage which existing permissions are mapped to roles.
 - Cannot create arbitrary permission definitions through an API in v1; the permission catalogue remains code/migration controlled.
 
-A `SUPER_ADMIN` is not automatically more powerful because of a hard-coded rank comparison. Its permissions are explicitly mapped in the database, just like other roles.
+A platform `SUPER_ADMIN` is not automatically more powerful because of a hard-coded rank comparison. Its platform capabilities are explicitly defined and checked separately from tenant role-permission mappings.
 
 ### Role assignment constraints
 
@@ -107,15 +107,15 @@ A `SUPER_ADMIN` is not automatically more powerful because of a hard-coded rank 
 
 Permissions describe actions, not role names. API handlers/use cases ask for a permission; they should not contain scattered checks such as `if role == "ADMIN"`.
 
-The following is the proposed initial catalogue:
+The following is the proposed initial catalogue. `USER` and `ADMIN` columns describe tenant role mappings. The platform `SUPER_ADMIN` column describes separately gated platform capabilities; it is not a tenant role and is not stored in `role_permissions`.
 
 | Permission code | Meaning | USER | ADMIN | Platform SUPER_ADMIN |
 |---|---|:---:|:---:|:---:|
 | `identity:read:self` | Read the authenticated identity's own permitted profile fields | Yes | Yes | Yes |
 | `identity:update:self` | Update the authenticated identity's permitted profile fields | Yes | Yes | Yes |
 | `identity:password:change:self` | Change the authenticated identity's password through the existing self-service flow | Yes | Yes | Yes |
-| `identity:read:any` | Read identity records other than the caller's own | No | Yes | Yes |
-| `identity:status:update` | Lock, disable, or reactivate an identity, subject to safeguards | No | Yes | Yes |
+| `identity:read:any` | Read identity records other than the caller's own within the selected organization | No | Yes | Yes |
+| `identity:status:update` | Lock, disable, or reactivate an identity within the selected organization, subject to safeguards | No | Yes | Yes |
 | `role:read` | Read role definitions and assignments | No | Yes | Yes |
 | `role:assign` | Assign a role to an identity | No | No | Yes |
 | `role:revoke` | Revoke a role from an identity | No | No | Yes |
