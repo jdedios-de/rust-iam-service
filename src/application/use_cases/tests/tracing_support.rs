@@ -102,11 +102,14 @@ where
     let subscriber = tracing_subscriber::registry().with(CaptureLayer {
         spans: Arc::clone(&spans),
     });
-    let guard = tracing::subscriber::set_default(subscriber);
+    let dispatch = tracing::Dispatch::new(subscriber);
+    let mut future = std::pin::pin!(future);
 
-    let output = future.await;
+    let output = std::future::poll_fn(|cx| {
+        tracing::dispatcher::with_default(&dispatch, || future.as_mut().poll(cx))
+    })
+    .await;
 
-    drop(guard);
     let captured = spans.lock().expect("span capture lock").clone();
     (output, captured)
 }
