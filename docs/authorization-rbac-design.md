@@ -37,7 +37,7 @@ RBAC will add authorization without moving business rules into Rocket handlers o
 | Permission lookup | Read current permissions from PostgreSQL on each protected request initially |
 | Revocation | Database changes take effect on the next authorization check; do not rely on stale JWT role claims |
 | Administrative audit | Role and permission assignment changes must be audited atomically with the change |
-| Scope | Global roles in v1; organization/tenant-scoped roles are not represented by the current model |
+| Scope | Tenant-aware target architecture; v1 operates in one default organization using the same tenant-scoped schema |
 
 These are proposed defaults, not existing behavior.
 
@@ -48,6 +48,10 @@ The JWT subject (`sub`) identifies an identity. An identity is the security prin
 For example, if an identity has ID `identity-123` and external user ID `user-456`, the role row refers to `identity-123`. The client must never be able to request `ADMIN` by supplying a different `user_id` or role in the registration body.
 
 If the product later needs several identities belonging to one person to share roles, that should be a separate explicit domain decision—not an accidental consequence of using `user_id`.
+
+### Tenant scope
+
+Authorization is organization-scoped. An identity may belong to more than one organization and may hold a different role in each. The organization context must be established from a trusted, validated membership—not from an unverified request parameter alone. Every tenant-owned query and mutation must constrain access by that organization. Platform-wide operations, if required, are separate from tenant administration and must not be inferred from a tenant role.
 
 ## 3. Roles
 
@@ -88,6 +92,8 @@ A `SUPER_ADMIN` is not automatically more powerful because of a hard-coded rank 
 
 ### Role assignment constraints
 
+`USER` and `ADMIN` assignments are scoped to an organization. `SUPER_ADMIN` is reserved for explicitly approved platform-level administration and is not an ordinary tenant role. Tenant administrators must never acquire platform-wide authority.
+
 - Public registration always assigns `USER` on the server. A request-body `role`, `is_admin`, or equivalent field must be ignored or rejected; it must never grant privileges.
 - No public endpoint may create the first `SUPER_ADMIN`.
 - Initial `SUPER_ADMIN` provisioning must use a controlled, authenticated operational bootstrap procedure (for example, a one-time administrative CLI command). The exact command, operator authentication, and deployment procedure must be designed before implementation. Do not hard-code an identity or secret in a migration.
@@ -120,7 +126,33 @@ A permission check does not replace an ownership check. For example, `identity:r
 
 ## 5. Database model
 
-Use four normalized tables:
+Use the following tenant-aware tables plus a separate platform-administrator assignment table:
+
+### `organizations`
+
+Represents a tenant/customer boundary.
+
+Proposed columns:
+- `id UUID PRIMARY KEY`
+- `code VARCHAR(...) NOT NULL UNIQUE` — stable organization slug/code
+- `name TEXT NOT NULL`
+- `status VARCHAR(...) NOT NULL` — for example `active` or `suspended`
+- `created_at TIMESTAMPTZ NOT NULL`
+
+The initial deployment creates one default organization. Its identifier is configuration/data, not a hard-coded UUID embedded in application logic.
+
+### `identity_organizations`
+
+Joins identities to organizations.
+
+Proposed columns:
+- `identity_id UUID NOT NULL REFERENCES identities(id)`
+- `organization_id UUID NOT NULL REFERENCES organizations(id)`
+- `joined_at TIMESTAMPTZ NOT NULL`
+- `status VARCHAR(...) NOT NULL` — for example `active` or `suspended`
+- Primary key or unique constraint on `(identity_id, organization_id)`
+
+An identity may belong to multiple organizations. Membership status is checked before tenant-scoped authorization.
 
 ### `roles`
 
@@ -128,7 +160,7 @@ Stores role definitions.
 
 Proposed columns:
 - `id UUID PRIMARY KEY`
-- `code VARCHAR(...) NOT NULL UNIQUE` — stable values such as `USER`, `ADMIN`, `SUPER_ADMIN`
+- `code VARCHAR(...) NOT NULL UNIQUE` — tenant role codes such as `USER`, `ADMIN`
 - `description TEXT NOT NULL`
 - `created_at TIMESTAMPTZ NOT NULL`
 
@@ -146,16 +178,18 @@ Permission rows are seeded/updated by migrations. V1 does not expose create/dele
 
 ### `identity_roles`
 
-Joins identities to assigned roles.
+Joins an identity's tenant-scoped roles to its organization membership.
 
 Proposed columns:
-- `identity_id UUID NOT NULL REFERENCES identities(id)`
+- `identity_id UUID NOT NULL`
+- `organization_id UUID NOT NULL`
 - `role_id UUID NOT NULL REFERENCES roles(id)`
 - `assigned_at TIMESTAMPTZ NOT NULL`
 - `assigned_by UUID NULL REFERENCES identities(id)` — null only for system/bootstrap assignment
-- Primary key or unique constraint on `(identity_id, role_id)`
+- Composite foreign key `(identity_id, organization_id)` references `identity_organizations(identity_id, organization_id)`
+- Primary key or unique constraint on `(identity_id, organization_id, role_id)`
 
-An identity may hold more than one role. Its effective permission set is the union of the permissions mapped to all its assigned roles. Explicit deny rules are not part of v1.
+An identity may hold more than one role in an organization and different roles in different organizations. Its effective tenant permission set is the union of permissions mapped to its roles in the selected organization. Explicit deny rules are not part of v1. Platform-level administrator status is stored in `platform_administrators`, not in `identity_roles`.
 
 ### `role_permissions`
 
@@ -172,33 +206,33 @@ The database should add indexes for the lookup directions used by authorization:
 ### Relationship overview
 
 ```text
-identities
-    |
-    | 1-to-many
-    v
-identity_roles
-    |
-    | many-to-1
-    v
-roles
-    |
-    | 1-to-many
-    v
-role_permissions
-    |
-    | many-to-1
-    v
-permissions
+identities ----< identity_organizations >---- organizations
+                         |
+                         | 1-to-many
+                         v
+                   identity_roles
+                         |
+                         v
+                       roles
+                         |
+                         v
+                  role_permissions
+                         |
+                         v
+                    permissions
+
+Platform administrator grants are separate from tenant-scoped identity_roles.
 ```
 
 The migration should:
-1. Create the role and permission tables and join tables.
-2. Seed the three role definitions and the v1 permission catalogue.
-3. Map permissions to roles according to the matrix above.
-4. Assign `USER` to every identity that already exists.
-5. Ensure future registration assigns `USER` in the same database transaction that creates the identity and password credential.
+1. Create the organization, membership, role, permission, and join tables with tenant-safe constraints.
+2. Create one default organization for the initial single-organization deployment.
+3. Seed tenant roles (`USER`, `ADMIN`) and the v1 permission catalogue; create the separate platform-administrator assignment structure.
+4. Map tenant permissions to tenant roles according to the matrix above.
+5. Add every existing identity to the default organization and assign `USER` there.
+6. Ensure future registration creates the default-organization membership and assigns `USER` in the same database transaction that creates the identity and password credential.
 
-The existing registration persistence already groups identity and credential creation in a PostgreSQL transaction. The role assignment should join that transaction so an identity cannot be committed without its default role.
+The existing registration persistence already groups identity and credential creation in a PostgreSQL transaction. Membership and default role assignment should join that transaction so an identity cannot be committed without its initial organization membership and `USER` role. Later organization onboarding must create membership explicitly.
 
 ## 6. Authorization request flow
 
@@ -230,7 +264,7 @@ Suppose identity A has role `USER` and sends a request to read identity B.
 - The service returns `403 Forbidden`.
 - Identity A cannot bypass the check by changing a request parameter to identity B's ID.
 
-If identity A is later assigned `ADMIN`, the next request sees the new database assignment and can pass the `identity:read:any` check. No new JWT is required.
+If identity A is later assigned `ADMIN` in Organization X, the next request in Organization X sees the new database assignment and can pass the `identity:read:any` check there. It remains a `USER` in Organization Y. No new JWT is required.
 
 ## 7. Where this fits in Clean Architecture
 
@@ -254,8 +288,10 @@ The project already has request IDs, tracing spans, authentication outcome metri
 RBAC should extend these mechanisms rather than introduce a second audit system.
 
 At minimum, audit:
-- Role assigned.
-- Role revoked.
+- Organization membership created, suspended, or restored.
+- Tenant role assigned.
+- Tenant role revoked.
+- Platform administrator provisioned or revoked.
 - Role-permission mapping added.
 - Role-permission mapping removed.
 - Authorization denied for a privileged/administrative operation.
@@ -291,13 +327,13 @@ These are candidate routes, not existing endpoints. Exact request/response DTOs 
 |---|---|---|
 | GET | `/api/v1/identities/me` | `identity:read:self` |
 | PATCH | `/api/v1/identities/me` | `identity:update:self` |
-| GET | `/api/v1/admin/identities` | `identity:read:any` |
-| GET | `/api/v1/admin/identities/{identity_id}` | `identity:read:any` |
-| PATCH | `/api/v1/admin/identities/{identity_id}/status` | `identity:status:update` |
-| GET | `/api/v1/admin/roles` | `role:read` |
-| POST | `/api/v1/admin/identities/{identity_id}/roles` | `role:assign` |
-| DELETE | `/api/v1/admin/identities/{identity_id}/roles/{role_code}` | `role:revoke` |
-| PUT/DELETE | `/api/v1/admin/roles/{role_code}/permissions/{permission_code}` | `role:permissions:manage` |
+| GET | `/api/v1/organizations/{organization_id}/admin/identities` | `identity:read:any` within that organization |
+| GET | `/api/v1/organizations/{organization_id}/admin/identities/{identity_id}` | `identity:read:any` within that organization |
+| PATCH | `/api/v1/organizations/{organization_id}/admin/identities/{identity_id}/status` | `identity:status:update` within that organization |
+| GET | `/api/v1/organizations/{organization_id}/admin/roles` | `role:read` within that organization |
+| POST | `/api/v1/organizations/{organization_id}/admin/identities/{identity_id}/roles` | `role:assign` within that organization |
+| DELETE | `/api/v1/organizations/{organization_id}/admin/identities/{identity_id}/roles/{role_code}` | `role:revoke` within that organization |
+| PUT/DELETE | `/api/v1/organizations/{organization_id}/admin/roles/{role_code}/permissions/{permission_code}` | `role:permissions:manage` within that organization |
 
 The existing password-change endpoint remains a self-service operation and must continue to require a valid authenticated identity and current-password verification. It should not be turned into an administrative password-reset endpoint as part of this design.
 
@@ -319,7 +355,7 @@ Each PR should include focused tests and pass the repository CI checks: formatti
 
 The following questions should be resolved during design review:
 
-1. **Global or tenant-scoped roles:** this proposal assumes global roles because the current identity model does not expose an organization/tenant boundary. If the service is intended to serve multiple organizations, scope must be designed before schema implementation.
+1. **Tenant model and initial rollout:** adopt tenant-scoped membership and roles as the target architecture. The first deployment uses one default organization, so the product can remain operationally single-organization while the schema and authorization checks are tenant-aware.
 2. **ADMIN status authority:** confirm that ADMIN may lock, disable, and reactivate identities, but may not manage roles.
 3. **SUPER_ADMIN bootstrap:** choose the exact operational mechanism and operator authorization.
 4. **Profile fields:** define which fields `identity:update:self` may change; email changes need their own verification/security flow.
