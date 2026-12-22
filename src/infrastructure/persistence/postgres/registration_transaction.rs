@@ -67,7 +67,11 @@ impl RegistrationTransaction for PostgresRegistrationTransaction {
         .await;
         identity_span.record(
             "outcome",
-            if insert_identity.is_ok() { "success" } else { "error" },
+            if insert_identity.is_ok() {
+                "success"
+            } else {
+                "error"
+            },
         );
 
         if let Err(error) = insert_identity {
@@ -116,7 +120,10 @@ impl RegistrationTransaction for PostgresRegistrationTransaction {
         );
 
         if let Err(error) = insert_credential {
-            if error.as_database_error().and_then(|db_error| db_error.code()).as_deref()
+            if error
+                .as_database_error()
+                .and_then(|db_error| db_error.code())
+                .as_deref()
                 == Some("23505")
             {
                 return Err(RegistrationTransactionError::AlreadyExists);
