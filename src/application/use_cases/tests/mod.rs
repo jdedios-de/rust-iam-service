@@ -3,7 +3,7 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 
-use super::tracing_support::{assert_span_outcome, capture_spans};
+use tracing_support::{assert_span_outcome, capture_spans};
 
 use crate::application::use_cases::register_identity::{
     RegisterIdentity, RegisterIdentityCommand, RegisterIdentityError,
