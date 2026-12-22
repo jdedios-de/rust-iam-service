@@ -1,14 +1,8 @@
 use thiserror::Error;
 
-use crate::{
-    application::ports::membership_administration_repository::{
-        IdentityStatusChange, MembershipAdministrationError,
-        MembershipAdministrationRepository, MembershipStatusChange,
-    },
-    domain::{
-        entities::membership::MembershipStatus,
-        value_objects::{identity_status::IdentityStatus},
-    },
+use crate::application::ports::membership_administration_repository::{
+    IdentityStatusChange, MembershipAdministrationError,
+    MembershipAdministrationRepository, MembershipStatusChange,
 };
 
 #[derive(Debug, Error)]
@@ -78,13 +72,4 @@ fn map_error(error: MembershipAdministrationError) -> ManageMembershipError {
         MembershipAdministrationError::Persistence
         | MembershipAdministrationError::Unexpected => ManageMembershipError::Unavailable,
     }
-}
-
-// Keep the supported state transitions explicit at the application boundary.
-pub fn is_valid_membership_status(_status: MembershipStatus) -> bool {
-    true
-}
-
-pub fn is_valid_identity_status(_status: IdentityStatus) -> bool {
-    true
 }
