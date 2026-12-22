@@ -51,12 +51,7 @@ impl RegistrationTransaction for PostgresRegistrationTransaction {
         let insert_identity = sqlx::query(
             r#"
             INSERT INTO identities (
-                id,
-                user_id,
-                email,
-                status,
-                created_at,
-                updated_at
+                id, user_id, email, status, created_at, updated_at
             )
             VALUES ($1, $2, $3, $4, $5, $6)
             "#,
@@ -72,23 +67,15 @@ impl RegistrationTransaction for PostgresRegistrationTransaction {
         .await;
         identity_span.record(
             "outcome",
-            if insert_identity.is_ok() {
-                "success"
-            } else {
-                "error"
-            },
+            if insert_identity.is_ok() { "success" } else { "error" },
         );
 
         if let Err(error) = insert_identity {
-            if error
-                .as_database_error()
-                .and_then(|db_error| db_error.code())
-                .as_deref()
+            if error.as_database_error().and_then(|db_error| db_error.code()).as_deref()
                 == Some("23505")
             {
                 return Err(RegistrationTransactionError::AlreadyExists);
             }
-
             return Err(RegistrationTransactionError::TransactionFailed);
         }
 
@@ -103,11 +90,7 @@ impl RegistrationTransaction for PostgresRegistrationTransaction {
         let insert_credential = sqlx::query(
             r#"
             INSERT INTO password_credentials (
-                id,
-                identity_id,
-                password_hash,
-                created_at,
-                updated_at
+                id, identity_id, password_hash, created_at, updated_at
             )
             VALUES ($1, $2, $3, $4, $5)
             "#,
@@ -122,24 +105,87 @@ impl RegistrationTransaction for PostgresRegistrationTransaction {
         .await;
         credential_span.record(
             "outcome",
-            if insert_credential.is_ok() {
+            if insert_credential.is_ok() { "success" } else { "error" },
+        );
+
+        if let Err(error) = insert_credential {
+            if error.as_database_error().and_then(|db_error| db_error.code()).as_deref()
+                == Some("23505")
+            {
+                return Err(RegistrationTransactionError::AlreadyExists);
+            }
+            return Err(RegistrationTransactionError::TransactionFailed);
+        }
+
+        // Resolve seeded records by their stable codes; never embed generated UUIDs.
+        let membership_span = info_span!(
+            "postgres.query",
+            db_system_name = "postgresql",
+            db_operation_name = "INSERT",
+            db_collection_name = "identity_organizations",
+            db_query_summary = "INSERT default identity membership",
+            outcome = tracing::field::Empty
+        );
+        let insert_membership = sqlx::query(
+            r#"
+            INSERT INTO identity_organizations (identity_id, organization_id, status)
+            SELECT $1, id, 'active'
+            FROM organizations
+            WHERE code = 'default' AND status = 'active' AND is_default = TRUE
+            "#,
+        )
+        .bind(identity.id().as_uuid())
+        .execute(&mut *tx)
+        .instrument(membership_span.clone())
+        .await;
+        membership_span.record(
+            "outcome",
+            if insert_membership.as_ref().is_ok_and(|r| r.rows_affected() == 1) {
                 "success"
             } else {
                 "error"
             },
         );
+        match insert_membership {
+            Ok(result) if result.rows_affected() == 1 => {}
+            _ => return Err(RegistrationTransactionError::TransactionFailed),
+        }
 
-        if let Err(error) = insert_credential {
-            if error
-                .as_database_error()
-                .and_then(|db_error| db_error.code())
-                .as_deref()
-                == Some("23505")
-            {
-                return Err(RegistrationTransactionError::AlreadyExists);
-            }
-
-            return Err(RegistrationTransactionError::TransactionFailed);
+        let role_span = info_span!(
+            "postgres.query",
+            db_system_name = "postgresql",
+            db_operation_name = "INSERT",
+            db_collection_name = "identity_roles",
+            db_query_summary = "ASSIGN default USER role",
+            outcome = tracing::field::Empty
+        );
+        let assign_user_role = sqlx::query(
+            r#"
+            INSERT INTO identity_roles (identity_id, organization_id, role_id)
+            SELECT $1, io.organization_id, r.id
+            FROM identity_organizations io
+            JOIN organizations o ON o.id = io.organization_id
+            JOIN roles r ON r.code = 'USER'
+            WHERE io.identity_id = $1
+              AND o.code = 'default'
+              AND io.status = 'active'
+            "#,
+        )
+        .bind(identity.id().as_uuid())
+        .execute(&mut *tx)
+        .instrument(role_span.clone())
+        .await;
+        role_span.record(
+            "outcome",
+            if assign_user_role.as_ref().is_ok_and(|r| r.rows_affected() == 1) {
+                "success"
+            } else {
+                "error"
+            },
+        );
+        match assign_user_role {
+            Ok(result) if result.rows_affected() == 1 => {}
+            _ => return Err(RegistrationTransactionError::TransactionFailed),
         }
 
         tx.commit()
