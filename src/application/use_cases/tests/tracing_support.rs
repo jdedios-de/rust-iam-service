@@ -20,15 +20,9 @@ pub struct CapturedSpan {
     pub fields: HashMap<String, String>,
 }
 
-#[derive(Debug)]
-struct SpanData {
-    name: String,
-    fields: HashMap<String, String>,
-}
-
 #[derive(Clone)]
 struct CaptureLayer {
-    spans: Arc<Mutex<Vec<CapturedSpan>>>,
+    spans: Arc<Mutex<HashMap<u64, CapturedSpan>>>,
 }
 
 struct FieldVisitor<'a>(&'a mut HashMap<String, String>);
@@ -51,45 +45,29 @@ where
         &self,
         attributes: &tracing::span::Attributes<'_>,
         id: &tracing::span::Id,
-        context: Context<'_, S>,
+        _context: Context<'_, S>,
     ) {
-        let mut data = SpanData {
-            name: attributes.metadata().name().to_owned(),
-            fields: HashMap::new(),
-        };
-        attributes.record(&mut FieldVisitor(&mut data.fields));
+        let mut fields = HashMap::new();
+        attributes.record(&mut FieldVisitor(&mut fields));
 
-        if let Some(span) = context.span(id) {
-            span.extensions_mut().insert(data);
-        }
+        self.spans.lock().expect("span capture lock").insert(
+            id.clone().into_u64(),
+            CapturedSpan {
+                name: attributes.metadata().name().to_owned(),
+                fields,
+            },
+        );
     }
 
     fn on_record(
         &self,
         id: &tracing::span::Id,
         values: &tracing::span::Record<'_>,
-        context: Context<'_, S>,
+        _context: Context<'_, S>,
     ) {
-        if let Some(span) = context.span(id) {
-            let mut extensions = span.extensions_mut();
-            if let Some(data) = extensions.get_mut::<SpanData>() {
-                values.record(&mut FieldVisitor(&mut data.fields));
-            }
-        }
-    }
-
-    fn on_close(&self, id: tracing::span::Id, context: Context<'_, S>) {
-        if let Some(span) = context.span(&id) {
-            let extensions = span.extensions();
-            if let Some(data) = extensions.get::<SpanData>() {
-                self.spans
-                    .lock()
-                    .expect("span capture lock")
-                    .push(CapturedSpan {
-                        name: data.name.clone(),
-                        fields: data.fields.clone(),
-                    });
-            }
+        let mut spans = self.spans.lock().expect("span capture lock");
+        if let Some(span) = spans.get_mut(&id.clone().into_u64()) {
+            values.record(&mut FieldVisitor(&mut span.fields));
         }
     }
 }
@@ -98,16 +76,24 @@ pub async fn capture_spans<F>(future: F) -> (F::Output, Vec<CapturedSpan>)
 where
     F: Future,
 {
-    let spans = Arc::new(Mutex::new(Vec::new()));
+    let spans = Arc::new(Mutex::new(HashMap::new()));
     let subscriber = tracing_subscriber::registry().with(CaptureLayer {
         spans: Arc::clone(&spans),
     });
-    let guard = tracing::subscriber::set_default(subscriber);
+    let dispatch = tracing::Dispatch::new(subscriber);
+    let mut future = std::pin::pin!(future);
 
-    let output = future.await;
+    let output = std::future::poll_fn(|cx| {
+        tracing::dispatcher::with_default(&dispatch, || future.as_mut().poll(cx))
+    })
+    .await;
 
-    drop(guard);
-    let captured = spans.lock().expect("span capture lock").clone();
+    let captured = spans
+        .lock()
+        .expect("span capture lock")
+        .values()
+        .cloned()
+        .collect();
     (output, captured)
 }
 
