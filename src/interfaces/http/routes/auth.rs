@@ -213,6 +213,7 @@ pub async fn login(
         match state.authenticate_identity.execute(command).await {
             Ok(result) => {
                 metrics::record_authentication_success();
+                metrics::record_authentication_operation("login", "success");
                 if let Err(error) = state
                     .audit_logger
                     .record(
@@ -237,6 +238,7 @@ pub async fn login(
 
             Err(AuthenticateIdentityError::InvalidCredentials) => {
                 metrics::record_authentication_failure();
+                metrics::record_authentication_operation("login", "invalid_credentials");
                 if let Err(error) = state
                     .audit_logger
                     .record(
@@ -258,12 +260,15 @@ pub async fn login(
                 ))
             }
 
-            Err(AuthenticateIdentityError::AuthenticationUnavailable) => Err((
+            Err(AuthenticateIdentityError::AuthenticationUnavailable) => {
+                metrics::record_authentication_operation("login", "unavailable");
+                Err((
                 Status::InternalServerError,
                 Json(ApiError {
                     error: "Authentication service unavailable".to_string(),
                 }),
-            )),
+            ))
+            }
         }
     }
     .instrument(trace_span.span)
