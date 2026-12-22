@@ -76,7 +76,7 @@ async fn registration_rejects_short_password() {
     assert!(!was_called.load(Ordering::SeqCst));
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "current_thread")]
 async fn registration_succeeds_with_valid_data() {
     let was_called = Arc::new(AtomicBool::new(false));
 
@@ -144,7 +144,7 @@ impl RegistrationTransaction for DuplicateRegistrationTransaction {
     }
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "current_thread")]
 async fn registration_rejects_duplicate_identity() {
     let use_case = RegisterIdentity::new(DuplicateRegistrationTransaction, FakePasswordHasher);
 
