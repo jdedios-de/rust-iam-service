@@ -1,15 +1,14 @@
 use async_trait::async_trait;
 use sqlx::{PgPool, Postgres, Transaction};
-use tracing::{info_span, Instrument};
+use tracing::{Instrument, info_span};
 
 use crate::{
     application::ports::membership_administration_repository::{
-        IdentityStatusChange, MembershipAdministrationError,
-        MembershipAdministrationRepository, MembershipStatusChange,
+        IdentityStatusChange, MembershipAdministrationError, MembershipAdministrationRepository,
+        MembershipStatusChange,
     },
     domain::{
-        entities::membership::MembershipStatus,
-        value_objects::identity_status::IdentityStatus,
+        entities::membership::MembershipStatus, value_objects::identity_status::IdentityStatus,
     },
 };
 
@@ -97,13 +96,12 @@ async fn authorize_administrator(
     organization_id: uuid::Uuid,
     permission: &'static str,
 ) -> Result<bool, MembershipAdministrationError> {
-    let actor_status: Option<String> = sqlx::query_scalar(
-        "SELECT status FROM identities WHERE id = $1 FOR SHARE",
-    )
-    .bind(actor_id)
-    .fetch_optional(&mut **tx)
-    .await
-    .map_err(|_| MembershipAdministrationError::Persistence)?;
+    let actor_status: Option<String> =
+        sqlx::query_scalar("SELECT status FROM identities WHERE id = $1 FOR SHARE")
+            .bind(actor_id)
+            .fetch_optional(&mut **tx)
+            .await
+            .map_err(|_| MembershipAdministrationError::Persistence)?;
 
     if actor_status.as_deref() != Some("active") {
         return Err(MembershipAdministrationError::Forbidden);
@@ -150,7 +148,10 @@ impl MembershipAdministrationRepository for PostgresMembershipAdministrationRepo
         &self,
         change: IdentityStatusChange,
     ) -> Result<(), MembershipAdministrationError> {
-        let mut tx = self.pool.begin().await
+        let mut tx = self
+            .pool
+            .begin()
+            .await
             .map_err(|_| MembershipAdministrationError::Persistence)?;
 
         let platform_actor = authorize_administrator(
@@ -158,19 +159,19 @@ impl MembershipAdministrationRepository for PostgresMembershipAdministrationRepo
             change.actor_id.as_uuid(),
             change.organization_id.as_uuid(),
             "identity:status:update",
-        ).await?;
+        )
+        .await?;
 
         if !platform_actor && change.actor_id == change.target_id {
             return Err(MembershipAdministrationError::Forbidden);
         }
 
-        let old_status: Option<String> = sqlx::query_scalar(
-            "SELECT status FROM identities WHERE id = $1 FOR UPDATE",
-        )
-        .bind(change.target_id.as_uuid())
-        .fetch_optional(&mut *tx)
-        .await
-        .map_err(|_| MembershipAdministrationError::Persistence)?;
+        let old_status: Option<String> =
+            sqlx::query_scalar("SELECT status FROM identities WHERE id = $1 FOR UPDATE")
+                .bind(change.target_id.as_uuid())
+                .fetch_optional(&mut *tx)
+                .await
+                .map_err(|_| MembershipAdministrationError::Persistence)?;
         let old_status = old_status.ok_or(MembershipAdministrationError::NotFound)?;
 
         // Platform-administrator identities are changed only by the separate
@@ -233,7 +234,9 @@ impl MembershipAdministrationRepository for PostgresMembershipAdministrationRepo
 
         let new_status = identity_status_str(change.new_status);
         if old_status == new_status {
-            tx.commit().await.map_err(|_| MembershipAdministrationError::Persistence)?;
+            tx.commit()
+                .await
+                .map_err(|_| MembershipAdministrationError::Persistence)?;
             return Ok(());
         }
 
@@ -245,14 +248,13 @@ impl MembershipAdministrationRepository for PostgresMembershipAdministrationRepo
             db_query_summary = "UPDATE identity status",
             outcome = tracing::field::Empty
         );
-        let update = sqlx::query(
-            "UPDATE identities SET status = $2, updated_at = NOW() WHERE id = $1",
-        )
-        .bind(change.target_id.as_uuid())
-        .bind(new_status)
-        .execute(&mut *tx)
-        .instrument(update_span.clone())
-        .await;
+        let update =
+            sqlx::query("UPDATE identities SET status = $2, updated_at = NOW() WHERE id = $1")
+                .bind(change.target_id.as_uuid())
+                .bind(new_status)
+                .execute(&mut *tx)
+                .instrument(update_span.clone())
+                .await;
         update_span.record("outcome", if update.is_ok() { "success" } else { "error" });
         update.map_err(|_| MembershipAdministrationError::Persistence)?;
 
@@ -269,9 +271,12 @@ impl MembershipAdministrationRepository for PostgresMembershipAdministrationRepo
                 "new_status": new_status,
                 "reason": change.reason
             }),
-        ).await?;
+        )
+        .await?;
 
-        tx.commit().await.map_err(|_| MembershipAdministrationError::Persistence)?;
+        tx.commit()
+            .await
+            .map_err(|_| MembershipAdministrationError::Persistence)?;
         Ok(())
     }
 
@@ -300,13 +305,12 @@ impl MembershipAdministrationRepository for PostgresMembershipAdministrationRepo
             return Err(MembershipAdministrationError::NotFound);
         }
 
-        let target_status: Option<String> = sqlx::query_scalar(
-            "SELECT status FROM identities WHERE id = $1 FOR UPDATE",
-        )
-        .bind(change.target_id.as_uuid())
-        .fetch_optional(&mut *tx)
-        .await
-        .map_err(|_| MembershipAdministrationError::Persistence)?;
+        let target_status: Option<String> =
+            sqlx::query_scalar("SELECT status FROM identities WHERE id = $1 FOR UPDATE")
+                .bind(change.target_id.as_uuid())
+                .fetch_optional(&mut *tx)
+                .await
+                .map_err(|_| MembershipAdministrationError::Persistence)?;
         if target_status.is_none() {
             return Err(MembershipAdministrationError::NotFound);
         }
