@@ -71,7 +71,10 @@ impl RegistrationTransaction for PostgresRegistrationTransaction {
         );
 
         if let Err(error) = insert_identity {
-            if error.as_database_error().and_then(|db_error| db_error.code()).as_deref()
+            if error
+                .as_database_error()
+                .and_then(|db_error| db_error.code())
+                .as_deref()
                 == Some("23505")
             {
                 return Err(RegistrationTransactionError::AlreadyExists);
@@ -105,7 +108,11 @@ impl RegistrationTransaction for PostgresRegistrationTransaction {
         .await;
         credential_span.record(
             "outcome",
-            if insert_credential.is_ok() { "success" } else { "error" },
+            if insert_credential.is_ok() {
+                "success"
+            } else {
+                "error"
+            },
         );
 
         if let Err(error) = insert_credential {
@@ -140,7 +147,10 @@ impl RegistrationTransaction for PostgresRegistrationTransaction {
         .await;
         membership_span.record(
             "outcome",
-            if insert_membership.as_ref().is_ok_and(|r| r.rows_affected() == 1) {
+            if insert_membership
+                .as_ref()
+                .is_ok_and(|r| r.rows_affected() == 1)
+            {
                 "success"
             } else {
                 "error"
@@ -177,7 +187,10 @@ impl RegistrationTransaction for PostgresRegistrationTransaction {
         .await;
         role_span.record(
             "outcome",
-            if assign_user_role.as_ref().is_ok_and(|r| r.rows_affected() == 1) {
+            if assign_user_role
+                .as_ref()
+                .is_ok_and(|r| r.rows_affected() == 1)
+            {
                 "success"
             } else {
                 "error"

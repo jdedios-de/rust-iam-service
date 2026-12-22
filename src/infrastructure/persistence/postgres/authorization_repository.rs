@@ -93,9 +93,11 @@ impl AuthorizationRepository for PostgresAuthorizationRepository {
         let mut roles = Vec::new();
         let mut permissions = Vec::new();
         for row in rows {
-            let role: String = row.try_get("role_code")
+            let role: String = row
+                .try_get("role_code")
                 .map_err(|_| AuthorizationRepositoryError::Unexpected)?;
-            let permission: String = row.try_get("permission_code")
+            let permission: String = row
+                .try_get("permission_code")
                 .map_err(|_| AuthorizationRepositoryError::Unexpected)?;
             let role = parse_role(&role)?;
             let permission = parse_permission(&permission)?;

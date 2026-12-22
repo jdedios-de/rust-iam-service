@@ -57,10 +57,15 @@ impl RoleRepository for PostgresRoleRepository {
             .map_err(|_| RoleRepositoryError::Persistence)?;
 
         row.map(|row| {
-            let code: String = row.try_get("code").map_err(|_| RoleRepositoryError::Unexpected)?;
-            let description: String = row.try_get("description").map_err(|_| RoleRepositoryError::Unexpected)?;
+            let code: String = row
+                .try_get("code")
+                .map_err(|_| RoleRepositoryError::Unexpected)?;
+            let description: String = row
+                .try_get("description")
+                .map_err(|_| RoleRepositoryError::Unexpected)?;
             Ok(Role::new(parse_role(&code)?, description))
-        }).transpose()
+        })
+        .transpose()
     }
 
     async fn list(&self) -> Result<Vec<Role>, RoleRepositoryError> {
@@ -69,11 +74,17 @@ impl RoleRepository for PostgresRoleRepository {
             .await
             .map_err(|_| RoleRepositoryError::Persistence)?;
 
-        rows.into_iter().map(|row| {
-            let code: String = row.try_get("code").map_err(|_| RoleRepositoryError::Unexpected)?;
-            let description: String = row.try_get("description").map_err(|_| RoleRepositoryError::Unexpected)?;
-            Ok(Role::new(parse_role(&code)?, description))
-        }).collect()
+        rows.into_iter()
+            .map(|row| {
+                let code: String = row
+                    .try_get("code")
+                    .map_err(|_| RoleRepositoryError::Unexpected)?;
+                let description: String = row
+                    .try_get("description")
+                    .map_err(|_| RoleRepositoryError::Unexpected)?;
+                Ok(Role::new(parse_role(&code)?, description))
+            })
+            .collect()
     }
 
     async fn permissions_for_role(
@@ -93,9 +104,13 @@ impl RoleRepository for PostgresRoleRepository {
         .await
         .map_err(|_| RoleRepositoryError::Persistence)?;
 
-        rows.into_iter().map(|row| {
-            let code: String = row.try_get("code").map_err(|_| RoleRepositoryError::Unexpected)?;
-            parse_permission(&code)
-        }).collect()
+        rows.into_iter()
+            .map(|row| {
+                let code: String = row
+                    .try_get("code")
+                    .map_err(|_| RoleRepositoryError::Unexpected)?;
+                parse_permission(&code)
+            })
+            .collect()
     }
 }

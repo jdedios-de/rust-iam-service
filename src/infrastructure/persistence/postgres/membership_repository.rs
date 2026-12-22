@@ -31,15 +31,20 @@ fn parse_status(value: &str) -> Result<MembershipStatus, MembershipRepositoryErr
 }
 
 fn map_row(row: sqlx::postgres::PgRow) -> Result<Membership, MembershipRepositoryError> {
-    let identity_id: uuid::Uuid = row.try_get("identity_id")
+    let identity_id: uuid::Uuid = row
+        .try_get("identity_id")
         .map_err(|_| MembershipRepositoryError::Unexpected)?;
-    let organization_id: uuid::Uuid = row.try_get("organization_id")
+    let organization_id: uuid::Uuid = row
+        .try_get("organization_id")
         .map_err(|_| MembershipRepositoryError::Unexpected)?;
-    let status: String = row.try_get("status")
+    let status: String = row
+        .try_get("status")
         .map_err(|_| MembershipRepositoryError::Unexpected)?;
-    let joined_at = row.try_get("joined_at")
+    let joined_at = row
+        .try_get("joined_at")
         .map_err(|_| MembershipRepositoryError::Unexpected)?;
-    let updated_at = row.try_get("updated_at")
+    let updated_at = row
+        .try_get("updated_at")
         .map_err(|_| MembershipRepositoryError::Unexpected)?;
 
     Ok(Membership::from_persistence(
@@ -83,7 +88,13 @@ impl MembershipRepository for PostgresMembershipRepository {
 
         match result {
             Ok(_) => Ok(()),
-            Err(error) if error.as_database_error().and_then(|e| e.code()).as_deref() == Some("23505") => {
+            Err(error)
+                if error
+                    .as_database_error()
+                    .and_then(|e| e.code())
+                    .as_deref()
+                    == Some("23505") =>
+            {
                 Err(MembershipRepositoryError::AlreadyExists)
             }
             Err(_) => Err(MembershipRepositoryError::Persistence),
