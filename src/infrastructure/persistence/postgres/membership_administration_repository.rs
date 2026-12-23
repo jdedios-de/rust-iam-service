@@ -290,13 +290,17 @@ impl MembershipAdministrationRepository for PostgresMembershipAdministrationRepo
             .await
             .map_err(|_| MembershipAdministrationError::Persistence)?;
 
-        authorize_administrator(
+        let platform_actor = authorize_administrator(
             &mut tx,
             change.actor_id.as_uuid(),
             change.organization_id.as_uuid(),
             "membership:manage",
         )
         .await?;
+
+        if !platform_actor && change.actor_id == change.target_id {
+            return Err(MembershipAdministrationError::Forbidden);
+        }
 
         let organization_active: bool = sqlx::query_scalar(
             "SELECT EXISTS (SELECT 1 FROM organizations WHERE id = $1 AND status = 'active')",
@@ -328,6 +332,26 @@ impl MembershipAdministrationRepository for PostgresMembershipAdministrationRepo
         .map_err(|_| MembershipAdministrationError::Persistence)?;
         if target_is_platform_admin {
             return Err(MembershipAdministrationError::Forbidden);
+        }
+
+        if !platform_actor {
+            let target_is_tenant_admin: bool = sqlx::query_scalar(
+                r#"SELECT EXISTS (
+                    SELECT 1
+                    FROM identity_roles ir
+                    JOIN roles r ON r.id = ir.role_id
+                    WHERE ir.identity_id = $1
+                      AND ir.revoked_at IS NULL
+                      AND r.code = 'ADMIN'
+                )"#,
+            )
+            .bind(change.target_id.as_uuid())
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(|_| MembershipAdministrationError::Persistence)?;
+            if target_is_tenant_admin {
+                return Err(MembershipAdministrationError::Forbidden);
+            }
         }
 
         let old_status: Option<String> = sqlx::query_scalar(
