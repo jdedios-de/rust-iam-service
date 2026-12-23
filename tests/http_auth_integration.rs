@@ -10,17 +10,26 @@ use uuid::Uuid;
 
 const TEST_REMOTE: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 8000);
 
-use rust_iam_service::application::ports::password_hasher::PasswordHasher;
+use rust_iam_service::application::ports::{
+    invitation_repository::{InvitationRepository, InvitationRepositoryError},
+    membership_administration_repository::IdentityStatusChange,
+    password_hasher::PasswordHasher,
+};
+use rust_iam_service::domain::value_objects::{
+    identity_id::IdentityId, identity_status::IdentityStatus, organization_id::OrganizationId,
+};
 
 use rust_iam_service::{
     application::use_cases::{
-        authenticate_identity::{AuthenticateIdentity, AuthenticationTokenDependencies},
-        change_password::ChangePassword,
+        authenticate_identity::{
+            AuthenticateIdentity, AuthenticateIdentityCommand, AuthenticationTokenDependencies,
+        },
+        change_password::{ChangePassword, ChangePasswordCommand, ChangePasswordError},
         logout_identity::LogoutIdentity,
         manage_invitation::ManageInvitation,
         manage_membership::ManageMembership,
-        refresh_identity::RefreshIdentity,
-        register_identity::RegisterIdentity,
+        refresh_identity::{RefreshIdentity, RefreshIdentityCommand, RefreshIdentityError},
+        register_identity::{RegisterIdentity, RegisterIdentityCommand},
     },
     infrastructure::{
         audit_log::AuditLogger,
@@ -163,7 +172,6 @@ async fn build_test_app_state() -> (AppState, sqlx::PgPool) {
     let change_password = Arc::new(ChangePassword::new(
         PostgresPasswordCredentialRepository::new(pool.clone()),
         Argon2PasswordHasher,
-        PostgresRefreshTokenRepository::new(pool.clone()),
     ));
 
     let manage_membership = Arc::new(ManageMembership::new(
@@ -694,6 +702,7 @@ async fn http_authentication_flow_works() {
     let password_change_request_id = format!("password-change-{}", Uuid::new_v4());
     let change_password_response = client
         .post("/api/v1/auth/change-password")
+        .remote(TEST_REMOTE)
         .header(Header::new(
             "x-request-id",
             password_change_request_id.clone(),
@@ -731,6 +740,7 @@ async fn http_authentication_flow_works() {
     let failed_password_change_request_id = format!("password-change-failed-{}", Uuid::new_v4());
     let failed_password_change_response = client
         .post("/api/v1/auth/change-password")
+        .remote(TEST_REMOTE)
         .header(Header::new(
             "x-request-id",
             failed_password_change_request_id.clone(),
@@ -1475,4 +1485,530 @@ async fn invitation_acceptance_requires_authentication_and_rejects_unknown_token
         .dispatch()
         .await;
     assert_eq!(unknown_token.status(), Status::NotFound);
+}
+
+#[tokio::test]
+async fn tenant_admin_cannot_suspend_themselves_or_another_admin_membership() {
+    let (state, database) = build_test_app_state().await;
+    let rate_limiter: Arc<dyn AuthRateLimiter> = Arc::new(AllowAllRateLimiter);
+    let client_ip_config = build_client_ip_config(&[]).expect("valid test client IP configuration");
+    let client = Client::tracked(build_rocket(
+        state,
+        rate_limiter,
+        client_ip_config,
+        database.clone(),
+    ))
+    .await
+    .expect("Could not create Rocket test client");
+
+    let password = "StrongPassword123!";
+    let actor_email = format!("membership-admin-{}@example.com", Uuid::new_v4());
+    let actor_user_id = Uuid::new_v4();
+    let actor_registration = client
+        .post("/api/v1/auth/register")
+        .remote(TEST_REMOTE)
+        .header(ContentType::JSON)
+        .body(
+            json!({"user_id": actor_user_id, "email": actor_email, "password": password})
+                .to_string(),
+        )
+        .dispatch()
+        .await;
+    assert_eq!(actor_registration.status(), Status::Ok);
+
+    let actor_login = client
+        .post("/api/v1/auth/login")
+        .remote(TEST_REMOTE)
+        .header(ContentType::JSON)
+        .body(json!({"email": actor_email, "password": password}).to_string())
+        .dispatch()
+        .await;
+    assert_eq!(actor_login.status(), Status::Ok);
+    let actor_body: Value =
+        serde_json::from_str(&actor_login.into_string().await.expect("actor login body"))
+            .expect("valid actor login JSON");
+    let actor_token = actor_body["access_token"].as_str().unwrap();
+    let actor_id = Uuid::parse_str(actor_body["identity_id"].as_str().unwrap()).unwrap();
+
+    let target_email = format!("membership-target-{}@example.com", Uuid::new_v4());
+    let target_registration = client
+        .post("/api/v1/auth/register")
+        .remote(TEST_REMOTE)
+        .header(ContentType::JSON)
+        .body(
+            json!({
+                "user_id": Uuid::new_v4(),
+                "email": target_email,
+                "password": password
+            })
+            .to_string(),
+        )
+        .dispatch()
+        .await;
+    assert_eq!(target_registration.status(), Status::Ok);
+    let target_identity_id: Uuid = sqlx::query_scalar("SELECT id FROM identities WHERE email = $1")
+        .bind(&target_email)
+        .fetch_one(&database)
+        .await
+        .expect("target identity exists");
+
+    let organization_id: Uuid =
+        sqlx::query_scalar("SELECT id FROM organizations WHERE code = 'default'")
+            .fetch_one(&database)
+            .await
+            .expect("default organization");
+
+    sqlx::query(
+        r#"INSERT INTO identity_roles (identity_id, organization_id, role_id)
+           SELECT $1, $2, id FROM roles WHERE code = 'ADMIN'"#,
+    )
+    .bind(actor_id)
+    .bind(organization_id)
+    .execute(&database)
+    .await
+    .expect("grant actor tenant ADMIN role");
+    sqlx::query(
+        r#"INSERT INTO identity_roles (identity_id, organization_id, role_id)
+           SELECT $1, $2, id FROM roles WHERE code = 'ADMIN'"#,
+    )
+    .bind(target_identity_id)
+    .bind(organization_id)
+    .execute(&database)
+    .await
+    .expect("grant target tenant ADMIN role");
+
+    let auth_header = Header::new("Authorization", format!("Bearer {actor_token}"));
+    let org_header = Header::new("X-Organization-ID", organization_id.to_string());
+
+    let self_change = client
+        .patch(format!(
+            "/api/v1/organizations/{organization_id}/admin/memberships/{actor_id}/status"
+        ))
+        .header(auth_header.clone())
+        .header(org_header.clone())
+        .header(ContentType::JSON)
+        .body(json!({"status": "suspended", "reason": "self suspension test"}).to_string())
+        .dispatch()
+        .await;
+    assert_eq!(self_change.status(), Status::Forbidden);
+
+    let admin_change = client
+        .patch(format!(
+            "/api/v1/organizations/{organization_id}/admin/memberships/{target_identity_id}/status"
+        ))
+        .header(auth_header)
+        .header(org_header)
+        .header(ContentType::JSON)
+        .body(json!({"status": "suspended", "reason": "peer admin test"}).to_string())
+        .dispatch()
+        .await;
+    assert_eq!(admin_change.status(), Status::Forbidden);
+
+    let statuses: Vec<String> = sqlx::query_scalar(
+        "SELECT status FROM identity_organizations \
+         WHERE organization_id = $1 AND identity_id = ANY($2) ORDER BY identity_id",
+    )
+    .bind(organization_id)
+    .bind(vec![actor_id, target_identity_id])
+    .fetch_all(&database)
+    .await
+    .expect("membership statuses remain queryable");
+    assert_eq!(statuses.len(), 2);
+    assert!(statuses.iter().all(|status| status == "active"));
+}
+
+#[tokio::test]
+async fn password_change_rolls_back_when_refresh_token_revocation_fails() {
+    let (state, database) = build_test_app_state().await;
+    let change_password = state.change_password.clone();
+    let rate_limiter: Arc<dyn AuthRateLimiter> = Arc::new(AllowAllRateLimiter);
+    let client_ip_config = build_client_ip_config(&[]).expect("valid test client IP configuration");
+    let client = Client::tracked(build_rocket(
+        state,
+        rate_limiter,
+        client_ip_config,
+        database.clone(),
+    ))
+    .await
+    .expect("Could not create Rocket test client");
+
+    let identity_id = Uuid::new_v4();
+    let email = format!("password-atomic-{}@example.com", Uuid::new_v4());
+    let password = "StrongPassword123!";
+    let registration = client
+        .post("/api/v1/auth/register")
+        .remote(TEST_REMOTE)
+        .header(ContentType::JSON)
+        .body(json!({"user_id": identity_id, "email": email, "password": password}).to_string())
+        .dispatch()
+        .await;
+    assert_eq!(registration.status(), Status::Ok);
+
+    let login = client
+        .post("/api/v1/auth/login")
+        .remote(TEST_REMOTE)
+        .header(ContentType::JSON)
+        .body(json!({"email": email, "password": password}).to_string())
+        .dispatch()
+        .await;
+    assert_eq!(login.status(), Status::Ok);
+    let login_body: Value =
+        serde_json::from_str(&login.into_string().await.expect("login response body"))
+            .expect("valid login JSON");
+    let authenticated_identity_id =
+        Uuid::parse_str(login_body["identity_id"].as_str().unwrap()).unwrap();
+
+    let original_hash: String =
+        sqlx::query_scalar("SELECT password_hash FROM password_credentials WHERE identity_id = $1")
+            .bind(authenticated_identity_id)
+            .fetch_one(&database)
+            .await
+            .expect("password credential exists");
+
+    sqlx::query(
+        r#"
+        CREATE OR REPLACE FUNCTION test_fail_refresh_token_revocation()
+        RETURNS trigger AS $$
+        BEGIN
+            RAISE EXCEPTION 'injected refresh-token revocation failure';
+            RETURN NEW;
+        END;
+        $$ LANGUAGE plpgsql
+        "#,
+    )
+    .execute(&database)
+    .await
+    .expect("create failure-injection function");
+    let create_trigger = format!(
+        r#"CREATE TRIGGER test_fail_refresh_token_revocation
+           BEFORE UPDATE ON refresh_tokens
+           FOR EACH ROW
+           WHEN (OLD.identity_id = '{authenticated_identity_id}'::uuid
+                 AND NEW.revoked_at IS DISTINCT FROM OLD.revoked_at)
+           EXECUTE FUNCTION test_fail_refresh_token_revocation()"#
+    );
+    sqlx::query(&create_trigger)
+        .execute(&database)
+        .await
+        .expect("create failure-injection trigger");
+
+    let result = change_password
+        .execute(ChangePasswordCommand {
+            identity_id: authenticated_identity_id,
+            current_password: password.to_owned(),
+            new_password: "DifferentStrongPassword456!".to_owned(),
+        })
+        .await;
+
+    sqlx::query("DROP TRIGGER test_fail_refresh_token_revocation ON refresh_tokens")
+        .execute(&database)
+        .await
+        .expect("drop failure-injection trigger");
+    sqlx::query("DROP FUNCTION test_fail_refresh_token_revocation()")
+        .execute(&database)
+        .await
+        .expect("drop failure-injection function");
+
+    assert!(matches!(
+        result,
+        Err(ChangePasswordError::ServiceUnavailable)
+    ));
+
+    let stored_hash: String =
+        sqlx::query_scalar("SELECT password_hash FROM password_credentials WHERE identity_id = $1")
+            .bind(authenticated_identity_id)
+            .fetch_one(&database)
+            .await
+            .expect("password credential remains available");
+    assert_eq!(stored_hash, original_hash);
+
+    let active_refresh_tokens: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM refresh_tokens WHERE identity_id = $1 AND revoked_at IS NULL",
+    )
+    .bind(authenticated_identity_id)
+    .fetch_one(&database)
+    .await
+    .expect("refresh token state remains queryable");
+    assert_eq!(active_refresh_tokens, 1);
+}
+
+#[tokio::test]
+async fn invitation_acceptance_waits_for_identity_status_change() {
+    let (state, database) = build_test_app_state().await;
+    let rate_limiter: Arc<dyn AuthRateLimiter> = Arc::new(AllowAllRateLimiter);
+    let client_ip_config = build_client_ip_config(&[]).expect("valid test client IP configuration");
+    let client = Client::tracked(build_rocket(
+        state,
+        rate_limiter,
+        client_ip_config,
+        database.clone(),
+    ))
+    .await
+    .expect("Could not create Rocket test client");
+
+    let email = format!("invitation-status-race-{}@example.com", Uuid::new_v4());
+    let registration = client
+        .post("/api/v1/auth/register")
+        .remote(TEST_REMOTE)
+        .header(ContentType::JSON)
+        .body(
+            json!({
+                "user_id": Uuid::new_v4(),
+                "email": email,
+                "password": "StrongPassword123!"
+            })
+            .to_string(),
+        )
+        .dispatch()
+        .await;
+    assert_eq!(registration.status(), Status::Ok);
+
+    let identity_id: Uuid = sqlx::query_scalar("SELECT id FROM identities WHERE email = $1")
+        .bind(&email)
+        .fetch_one(&database)
+        .await
+        .expect("registered identity exists");
+    let organization_id: Uuid =
+        sqlx::query_scalar("SELECT id FROM organizations WHERE code = 'default'")
+            .fetch_one(&database)
+            .await
+            .expect("default organization");
+
+    sqlx::query("DELETE FROM identity_roles WHERE identity_id = $1")
+        .bind(identity_id)
+        .execute(&database)
+        .await
+        .expect("remove default role for invitation test");
+    sqlx::query("DELETE FROM identity_organizations WHERE identity_id = $1")
+        .bind(identity_id)
+        .execute(&database)
+        .await
+        .expect("remove default membership for invitation test");
+
+    let invitation_id = Uuid::new_v4();
+    let token_hash = vec![0x42; 32];
+    sqlx::query(
+        r#"INSERT INTO invitations
+           (id, organization_id, email, token_hash, created_by, expires_at)
+           VALUES ($1, $2, $3, $4, $5, NOW() + INTERVAL '7 days')"#,
+    )
+    .bind(invitation_id)
+    .bind(organization_id)
+    .bind(&email)
+    .bind(&token_hash)
+    .bind(identity_id)
+    .execute(&database)
+    .await
+    .expect("create pending invitation");
+
+    let mut status_change = database.begin().await.expect("begin status transaction");
+    let _: Uuid = sqlx::query_scalar("SELECT id FROM identities WHERE id = $1 FOR UPDATE")
+        .bind(identity_id)
+        .fetch_one(&mut *status_change)
+        .await
+        .expect("lock identity row");
+    sqlx::query("UPDATE identities SET status = 'disabled' WHERE id = $1")
+        .bind(identity_id)
+        .execute(&mut *status_change)
+        .await
+        .expect("disable identity inside transaction");
+
+    let pool = database.clone();
+    let acceptance_email = email.clone();
+    let acceptance = tokio::spawn(async move {
+        PostgresInvitationRepository::new(pool)
+            .accept(
+                rust_iam_service::domain::value_objects::identity_id::IdentityId::new(identity_id),
+                &acceptance_email,
+                token_hash,
+                None,
+            )
+            .await
+    });
+
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    assert!(
+        !acceptance.is_finished(),
+        "invitation acceptance must wait for the identity status transaction"
+    );
+
+    status_change
+        .commit()
+        .await
+        .expect("commit identity disable operation");
+    let result = acceptance.await.expect("acceptance task should complete");
+    assert!(matches!(
+        result,
+        Err(InvitationRepositoryError::NotFoundOrInvalid)
+    ));
+
+    let invitation_status: String =
+        sqlx::query_scalar("SELECT status FROM invitations WHERE id = $1")
+            .bind(invitation_id)
+            .fetch_one(&database)
+            .await
+            .expect("invitation status remains queryable");
+    assert_eq!(invitation_status, "pending");
+
+    let membership_exists: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM identity_organizations WHERE identity_id = $1 AND organization_id = $2)",
+    )
+    .bind(identity_id)
+    .bind(organization_id)
+    .fetch_one(&database)
+    .await
+    .expect("membership state remains queryable");
+    assert!(!membership_exists);
+}
+
+#[tokio::test]
+async fn locking_identity_revokes_all_refresh_sessions() {
+    let (state, database) = build_test_app_state().await;
+    let actor_email = format!("status-admin-{}@example.com", Uuid::new_v4());
+    let target_email = format!("status-target-{}@example.com", Uuid::new_v4());
+    let password = "StrongPassword123!";
+
+    let actor = state
+        .register_identity
+        .execute(RegisterIdentityCommand {
+            user_id: Uuid::new_v4(),
+            email: actor_email,
+            password: password.to_owned(),
+        })
+        .await
+        .expect("register tenant admin actor");
+    let target = state
+        .register_identity
+        .execute(RegisterIdentityCommand {
+            user_id: Uuid::new_v4(),
+            email: target_email.clone(),
+            password: password.to_owned(),
+        })
+        .await
+        .expect("register target identity");
+
+    let organization_id: Uuid =
+        sqlx::query_scalar("SELECT id FROM organizations WHERE code = 'default'")
+            .fetch_one(&database)
+            .await
+            .expect("default organization");
+    sqlx::query(
+        r#"INSERT INTO identity_roles (identity_id, organization_id, role_id)
+           SELECT $1, $2, id FROM roles WHERE code = 'ADMIN'"#,
+    )
+    .bind(actor.identity_id)
+    .bind(organization_id)
+    .execute(&database)
+    .await
+    .expect("grant tenant ADMIN role");
+
+    state
+        .authenticate_identity
+        .execute(AuthenticateIdentityCommand {
+            email: target_email,
+            password: password.to_owned(),
+        })
+        .await
+        .expect("create target refresh session");
+
+    let active_before: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM refresh_tokens WHERE identity_id = $1 AND revoked_at IS NULL",
+    )
+    .bind(target.identity_id)
+    .fetch_one(&database)
+    .await
+    .expect("read active refresh sessions");
+    assert_eq!(active_before, 1);
+
+    state
+        .manage_membership
+        .change_identity_status(IdentityStatusChange {
+            actor_id: IdentityId::new(actor.identity_id),
+            target_id: IdentityId::new(target.identity_id),
+            organization_id: OrganizationId::new(organization_id),
+            new_status: IdentityStatus::Locked,
+            reason: "security regression test".to_owned(),
+            request_id: None,
+            client_ip: None,
+        })
+        .await
+        .expect("lock target identity");
+
+    let active_after: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM refresh_tokens WHERE identity_id = $1 AND revoked_at IS NULL",
+    )
+    .bind(target.identity_id)
+    .fetch_one(&database)
+    .await
+    .expect("read refresh sessions after lock");
+    assert_eq!(active_after, 0);
+}
+
+#[tokio::test]
+async fn refresh_rotation_waits_for_identity_status_change() {
+    let (state, database) = build_test_app_state().await;
+    let email = format!("refresh-status-race-{}@example.com", Uuid::new_v4());
+    let password = "StrongPassword123!";
+
+    let registered = state
+        .register_identity
+        .execute(RegisterIdentityCommand {
+            user_id: Uuid::new_v4(),
+            email: email.clone(),
+            password: password.to_owned(),
+        })
+        .await
+        .expect("register refresh test identity");
+    let authenticated = state
+        .authenticate_identity
+        .execute(AuthenticateIdentityCommand {
+            email,
+            password: password.to_owned(),
+        })
+        .await
+        .expect("create refresh session");
+
+    let mut status_change = database.begin().await.expect("begin status transaction");
+    let _: Uuid = sqlx::query_scalar("SELECT id FROM identities WHERE id = $1 FOR UPDATE")
+        .bind(registered.identity_id)
+        .fetch_one(&mut *status_change)
+        .await
+        .expect("lock identity row");
+    sqlx::query("UPDATE identities SET status = 'disabled' WHERE id = $1")
+        .bind(registered.identity_id)
+        .execute(&mut *status_change)
+        .await
+        .expect("disable identity inside transaction");
+
+    let refresh_identity = state.refresh_identity.clone();
+    let refresh_token = authenticated.refresh_token;
+    let refresh = tokio::spawn(async move {
+        refresh_identity
+            .execute(RefreshIdentityCommand { refresh_token })
+            .await
+    });
+
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    assert!(
+        !refresh.is_finished(),
+        "refresh rotation must wait for the identity status transaction"
+    );
+
+    status_change
+        .commit()
+        .await
+        .expect("commit identity disable operation");
+    let result = refresh.await.expect("refresh task should complete");
+    assert!(matches!(
+        result,
+        Err(RefreshIdentityError::InvalidRefreshToken)
+    ));
+
+    let token_count: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM refresh_tokens WHERE identity_id = $1")
+            .bind(registered.identity_id)
+            .fetch_one(&database)
+            .await
+            .expect("refresh token count remains queryable");
+    assert_eq!(token_count, 1, "no replacement refresh token is issued");
 }

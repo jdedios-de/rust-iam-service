@@ -94,7 +94,7 @@ Membership states are:
 - suspended: access to that organization is blocked temporarily.
 - deactivated: membership is ended but retained for history.
 
-Identity status is separate: active, locked, or disabled.
+Identity status is separate: active, locked, or disabled. Every identity status transition revokes all refresh sessions in the same transaction, including reactivation, so sessions issued before a lock cannot become usable again. Access JWTs remain short-lived, and protected tenant requests re-check the current identity status on every request.
 
 A protected tenant request requires a valid authenticated principal, an existing globally active identity, an active selected organization, an active membership in that organization, the required permission, and any additional target/ownership safeguards.
 

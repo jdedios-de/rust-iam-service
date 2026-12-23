@@ -98,6 +98,13 @@ impl PasswordCredentialRepository for FakePasswordCredentialRepository {
     ) -> Result<(), PasswordCredentialRepositoryError> {
         Ok(())
     }
+
+    async fn update_and_revoke_refresh_tokens(
+        &self,
+        _credential: &PasswordCredential,
+    ) -> Result<(), PasswordCredentialRepositoryError> {
+        Ok(())
+    }
 }
 
 struct FakeAuthenticationHasher;

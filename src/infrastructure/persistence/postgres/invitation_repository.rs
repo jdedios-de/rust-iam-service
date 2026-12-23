@@ -266,19 +266,29 @@ impl InvitationRepository for PostgresInvitationRepository {
             .begin()
             .await
             .map_err(|_| InvitationRepositoryError::Persistence)?;
+        let identity: Option<(String, String)> =
+            sqlx::query_as("SELECT status, email FROM identities WHERE id = $1 FOR SHARE")
+                .bind(identity_id.as_uuid())
+                .fetch_optional(&mut *tx)
+                .await
+                .map_err(|_| InvitationRepositoryError::Persistence)?;
+        let (identity_status, identity_email) =
+            identity.ok_or(InvitationRepositoryError::NotFoundOrInvalid)?;
+        if identity_status != "active"
+            || !identity_email.trim().eq_ignore_ascii_case(normalized_email)
+        {
+            return Err(InvitationRepositoryError::NotFoundOrInvalid);
+        }
+
         let row: Option<(uuid::Uuid, uuid::Uuid, String)> = sqlx::query_as(
             r#"SELECT inv.id, inv.organization_id, inv.status
                FROM invitations inv
-               JOIN identities i ON i.id = $3
                WHERE inv.token_hash = $1
                  AND LOWER(BTRIM(inv.email)) = $2
-                 AND i.status = 'active'
-                 AND LOWER(BTRIM(i.email)) = $2
                FOR UPDATE OF inv"#,
         )
         .bind(token_hash)
         .bind(normalized_email)
-        .bind(identity_id.as_uuid())
         .fetch_optional(&mut *tx)
         .await
         .map_err(|_| InvitationRepositoryError::Persistence)?;

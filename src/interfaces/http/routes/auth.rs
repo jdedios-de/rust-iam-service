@@ -10,7 +10,9 @@ use crate::application::use_cases::refresh_identity::{
     RefreshIdentityCommand, RefreshIdentityError,
 };
 
-use crate::interfaces::http::rate_limiting::{LoginRateLimit, RegistrationRateLimit};
+use crate::interfaces::http::rate_limiting::{
+    LoginRateLimit, PasswordChangeRateLimit, RegistrationRateLimit,
+};
 
 use crate::interfaces::http::dto::requests::{RefreshTokenRequest, RefreshTokenResponse};
 
@@ -600,6 +602,7 @@ pub async fn logout(
 #[post("/change-password", format = "json", data = "<request>")]
 pub async fn change_password(
     state: &State<AppState>,
+    _rate_limit: PasswordChangeRateLimit,
     authorization: AuthorizationToken,
     trace_span: RequestTraceSpan,
     request: Json<ChangePasswordRequest>,

@@ -52,6 +52,18 @@ async fn audit(
     subject_id: Option<Uuid>,
     details: serde_json::Value,
 ) -> Result<(), PlatformAdministrationError> {
+    let database_principal: String = sqlx::query_scalar("SELECT session_user")
+        .fetch_one(&mut **tx)
+        .await
+        .map_err(|_| PlatformAdministrationError::Persistence)?;
+    let mut details = details;
+    if let Some(fields) = details.as_object_mut() {
+        fields.insert(
+            "database_principal".to_owned(),
+            serde_json::Value::String(database_principal),
+        );
+    }
+
     sqlx::query_scalar::<_, Uuid>(
         "SELECT append_security_audit_event($1, NULL::uuid, $2, NULL::text, NULL::inet, $3)",
     )

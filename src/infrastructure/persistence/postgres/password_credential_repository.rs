@@ -152,4 +152,52 @@ impl PasswordCredentialRepository for PostgresPasswordCredentialRepository {
 
         Ok(())
     }
+
+    async fn update_and_revoke_refresh_tokens(
+        &self,
+        credential: &PasswordCredential,
+    ) -> Result<(), PasswordCredentialRepositoryError> {
+        let mut tx = self
+            .pool
+            .begin()
+            .await
+            .map_err(|_| PasswordCredentialRepositoryError::Persistence)?;
+
+        let updated = sqlx::query(
+            r#"
+            UPDATE password_credentials
+            SET password_hash = $2, updated_at = $3
+            WHERE identity_id = $1
+            "#,
+        )
+        .bind(credential.identity_id().as_uuid())
+        .bind(credential.password_hash())
+        .bind(credential.updated_at())
+        .execute(&mut *tx)
+        .await
+        .map_err(|_| PasswordCredentialRepositoryError::Persistence)?;
+
+        if updated.rows_affected() != 1 {
+            return Err(PasswordCredentialRepositoryError::NotFound);
+        }
+
+        sqlx::query(
+            r#"
+            UPDATE refresh_tokens
+            SET revoked_at = NOW()
+            WHERE identity_id = $1
+              AND revoked_at IS NULL
+            "#,
+        )
+        .bind(credential.identity_id().as_uuid())
+        .execute(&mut *tx)
+        .await
+        .map_err(|_| PasswordCredentialRepositoryError::Persistence)?;
+
+        tx.commit()
+            .await
+            .map_err(|_| PasswordCredentialRepositoryError::Persistence)?;
+
+        Ok(())
+    }
 }

@@ -35,4 +35,11 @@ pub trait PasswordCredentialRepository: Send + Sync {
         &self,
         credential: &PasswordCredential,
     ) -> Result<(), PasswordCredentialRepositoryError>;
+
+    /// Atomically persist a new password hash and revoke every refresh token
+    /// belonging to the identity. Neither change may commit on its own.
+    async fn update_and_revoke_refresh_tokens(
+        &self,
+        credential: &PasswordCredential,
+    ) -> Result<(), PasswordCredentialRepositoryError>;
 }
