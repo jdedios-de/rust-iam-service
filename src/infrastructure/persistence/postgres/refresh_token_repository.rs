@@ -151,6 +151,7 @@ impl RefreshTokenRepository for PostgresRefreshTokenRepository {
 
         Ok(())
     }
+
     async fn rotate(
         &self,
         old_token_hash: &[u8],
