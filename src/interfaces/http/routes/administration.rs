@@ -203,14 +203,16 @@ pub async fn update_membership_status(
     trace: RequestTraceSpan,
     request: Json<MembershipStatusUpdateRequest>,
 ) -> Result<Status, (Status, Json<AdministrationError>)> {
-    let organization_id = Uuid::parse_str(&organization_id).map(OrganizationId::new).map_err(|_| {
-        (
-            Status::BadRequest,
-            Json(AdministrationError {
-                error: "Invalid organization ID".to_owned(),
-            }),
-        )
-    })?;
+    let organization_id = Uuid::parse_str(&organization_id)
+        .map(OrganizationId::new)
+        .map_err(|_| {
+            (
+                Status::BadRequest,
+                Json(AdministrationError {
+                    error: "Invalid organization ID".to_owned(),
+                }),
+            )
+        })?;
     let identity_id = Uuid::parse_str(&identity_id).map_err(|_| {
         (
             Status::BadRequest,
