@@ -76,6 +76,12 @@ pub async fn capture_spans<F>(future: F) -> (F::Output, Vec<CapturedSpan>)
 where
     F: Future,
 {
+    // Each test installs a thread-local dispatcher, but tracing callsite interest is
+    // shared process-wide. Serialize captures so parallel tests cannot race while
+    // installing and using their independent subscribers.
+    static CAPTURE_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _capture_guard = CAPTURE_LOCK.lock().await;
+
     let spans = Arc::new(Mutex::new(HashMap::new()));
     let subscriber = tracing_subscriber::registry().with(CaptureLayer {
         spans: Arc::clone(&spans),
