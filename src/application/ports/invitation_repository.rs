@@ -16,6 +16,15 @@ pub enum InvitationRepositoryError {
     Persistence,
 }
 
+#[derive(Debug, Clone)]
+pub struct InvitationSummary {
+    pub id: uuid::Uuid,
+    pub email: String,
+    pub status: String,
+    pub created_at: DateTime<Utc>,
+    pub expires_at: DateTime<Utc>,
+}
+
 pub struct CreateInvitation {
     /// Authenticated ciphertext for the transactional email; plaintext token is never persisted.
     pub encrypted_email_payload: Vec<u8>,
@@ -30,6 +39,12 @@ pub struct CreateInvitation {
 
 #[async_trait]
 pub trait InvitationRepository: Send + Sync {
+    async fn list_for_organization(
+        &self,
+        actor_id: IdentityId,
+        organization_id: OrganizationId,
+    ) -> Result<Vec<InvitationSummary>, InvitationRepositoryError>;
+
     async fn create(&self, invitation: CreateInvitation) -> Result<(), InvitationRepositoryError>;
 
     async fn revoke(
