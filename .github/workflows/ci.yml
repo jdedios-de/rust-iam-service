@@ -13,7 +13,9 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
-  DATABASE_URL: postgres://iam_service_app:iam_service_password@localhost:5432/iam_service_test
+  DATABASE_URL: postgres://iam_migrator:iam_migrator_password@localhost:5432/rust_iam
+  IAM_RUNTIME_DATABASE_URL: postgres://iam_runtime:iam_runtime_password@localhost:5432/rust_iam
+  IAM_OPERATOR_DATABASE_URL: postgres://iam_operator:iam_operator_password@localhost:5432/rust_iam
   REDIS_URL: redis://127.0.0.1:6379/
   JWT_SECRET: ci-only-test-secret-do-not-use-in-production-123456789
   JWT_ISSUER: rust-iam-service-ci
@@ -27,15 +29,15 @@ jobs:
 
     services:
       postgres:
-        image: postgres:16
+        image: postgres:17
         env:
-          POSTGRES_USER: iam_service_app
-          POSTGRES_PASSWORD: iam_service_password
-          POSTGRES_DB: iam_service_test
+          POSTGRES_USER: iam_user
+          POSTGRES_PASSWORD: iam_user_password
+          POSTGRES_DB: rust_iam
         ports:
           - 5432:5432
         options: >-
-          --health-cmd "pg_isready -U iam_service_app -d iam_service_test"
+          --health-cmd "pg_isready -U iam_user -d rust_iam"
           --health-interval 10s
           --health-timeout 5s
           --health-retries 5
@@ -53,6 +55,22 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v6
+
+      - name: Install PostgreSQL client
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes postgresql-client
+
+      - name: Provision restricted database roles
+        env:
+          POSTGRES_USER: iam_user
+          POSTGRES_DB: rust_iam
+          PGHOST: 127.0.0.1
+          PGPASSWORD: iam_user_password
+          IAM_MIGRATOR_DB_PASSWORD: iam_migrator_password
+          IAM_RUNTIME_DB_PASSWORD: iam_runtime_password
+          IAM_OPERATOR_DB_PASSWORD: iam_operator_password
+        run: sh scripts/postgres/01-create-app-roles.sh
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -81,10 +99,13 @@ jobs:
       - name: Build application
         run: cargo build --locked
 
-      - name: Run tests
+      - name: Run tests using the non-superuser migration role
         # Tracing callsite interest is process-wide; serial execution avoids
         # races between span-capture tests and other tracing-instrumented tests.
         run: RUST_TEST_THREADS=1 cargo test --locked --all-targets
+
+      - name: Verify runtime and operator database privileges
+        run: sh scripts/postgres/verify-role-privileges.sh
 
       - name: Validate Docker Compose configuration
         run: docker compose --env-file .env.example config --quiet
