@@ -15,7 +15,7 @@ use rust_iam_service::application::ports::password_hasher::PasswordHasher;
 use rust_iam_service::{
     application::use_cases::{
         authenticate_identity::{AuthenticateIdentity, AuthenticationTokenDependencies},
-        change_password::ChangePassword,
+        change_password::{ChangePassword, ChangePasswordCommand, ChangePasswordError},
         logout_identity::LogoutIdentity,
         manage_invitation::ManageInvitation,
         manage_membership::ManageMembership,
@@ -1607,4 +1607,120 @@ async fn tenant_admin_cannot_suspend_themselves_or_another_admin_membership() {
     .expect("membership statuses remain queryable");
     assert_eq!(statuses.len(), 2);
     assert!(statuses.iter().all(|status| status == "active"));
+}
+
+
+#[tokio::test]
+async fn password_change_rolls_back_when_refresh_token_revocation_fails() {
+    let (state, database) = build_test_app_state().await;
+    let change_password = state.change_password.clone();
+    let rate_limiter: Arc<dyn AuthRateLimiter> = Arc::new(AllowAllRateLimiter);
+    let client_ip_config = build_client_ip_config(&[]).expect("valid test client IP configuration");
+    let client = Client::tracked(build_rocket(
+        state,
+        rate_limiter,
+        client_ip_config,
+        database.clone(),
+    ))
+    .await
+    .expect("Could not create Rocket test client");
+
+    let identity_id = Uuid::new_v4();
+    let email = format!("password-atomic-{}@example.com", Uuid::new_v4());
+    let password = "StrongPassword123!";
+    let registration = client
+        .post("/api/v1/auth/register")
+        .remote(TEST_REMOTE)
+        .header(ContentType::JSON)
+        .body(
+            json!({"user_id": identity_id, "email": email, "password": password}).to_string(),
+        )
+        .dispatch()
+        .await;
+    assert_eq!(registration.status(), Status::Ok);
+
+    let login = client
+        .post("/api/v1/auth/login")
+        .remote(TEST_REMOTE)
+        .header(ContentType::JSON)
+        .body(json!({"email": email, "password": password}).to_string())
+        .dispatch()
+        .await;
+    assert_eq!(login.status(), Status::Ok);
+    let login_body: Value =
+        serde_json::from_str(&login.into_string().await.expect("login response body"))
+            .expect("valid login JSON");
+    let authenticated_identity_id =
+        Uuid::parse_str(login_body["identity_id"].as_str().unwrap()).unwrap();
+
+    let original_hash: String =
+        sqlx::query_scalar("SELECT password_hash FROM password_credentials WHERE identity_id = $1")
+            .bind(authenticated_identity_id)
+            .fetch_one(&database)
+            .await
+            .expect("password credential exists");
+
+    sqlx::query(
+        r#"
+        CREATE OR REPLACE FUNCTION test_fail_refresh_token_revocation()
+        RETURNS trigger AS $$
+        BEGIN
+            IF NEW.revoked_at IS DISTINCT FROM OLD.revoked_at THEN
+                RAISE EXCEPTION 'injected refresh-token revocation failure';
+            END IF;
+            RETURN NEW;
+        END;
+        $$ LANGUAGE plpgsql
+        "#,
+    )
+    .execute(&database)
+    .await
+    .expect("create failure-injection function");
+    sqlx::query(
+        r#"CREATE TRIGGER test_fail_refresh_token_revocation
+           BEFORE UPDATE ON refresh_tokens
+           FOR EACH ROW EXECUTE FUNCTION test_fail_refresh_token_revocation()"#,
+    )
+    .execute(&database)
+    .await
+    .expect("create failure-injection trigger");
+
+    let result = change_password
+        .execute(ChangePasswordCommand {
+            identity_id: authenticated_identity_id,
+            current_password: password.to_owned(),
+            new_password: "DifferentStrongPassword456!".to_owned(),
+        })
+        .await;
+
+    sqlx::query("DROP TRIGGER test_fail_refresh_token_revocation ON refresh_tokens")
+        .execute(&database)
+        .await
+        .expect("drop failure-injection trigger");
+    sqlx::query("DROP FUNCTION test_fail_refresh_token_revocation()")
+        .execute(&database)
+        .await
+        .expect("drop failure-injection function");
+
+    assert!(matches!(
+        result,
+        Err(ChangePasswordError::ServiceUnavailable)
+    ));
+
+    let stored_hash: String =
+        sqlx::query_scalar("SELECT password_hash FROM password_credentials WHERE identity_id = $1")
+            .bind(authenticated_identity_id)
+            .fetch_one(&database)
+            .await
+            .expect("password credential remains available");
+    assert_eq!(stored_hash, original_hash);
+
+    let active_refresh_tokens: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM refresh_tokens WHERE identity_id = $1 AND revoked_at IS NULL",
+    )
+    .bind(authenticated_identity_id)
+    .fetch_one(&database)
+    .await
+    .expect("refresh token state remains queryable");
+    assert_eq!(active_refresh_tokens, 1);
 }
