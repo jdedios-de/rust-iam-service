@@ -1,0 +1,23 @@
+#!/bin/sh
+set -eu
+
+: "${IAM_MIGRATOR_DB_PASSWORD:?IAM_MIGRATOR_DB_PASSWORD must be set}"
+: "${IAM_RUNTIME_DB_PASSWORD:?IAM_RUNTIME_DB_PASSWORD must be set}"
+
+psql --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" --set=ON_ERROR_STOP=1 <<'SQL'
+\getenv migrator_password IAM_MIGRATOR_DB_PASSWORD
+\getenv runtime_password IAM_RUNTIME_DB_PASSWORD
+
+SELECT format('CREATE ROLE iam_migrator LOGIN PASSWORD %L', :'migrator_password')
+WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'iam_migrator') \gexec
+ALTER ROLE iam_migrator WITH LOGIN PASSWORD :'migrator_password';
+
+SELECT format('CREATE ROLE iam_runtime LOGIN PASSWORD %L', :'runtime_password')
+WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'iam_runtime') \gexec
+ALTER ROLE iam_runtime WITH LOGIN PASSWORD :'runtime_password';
+
+GRANT CONNECT ON DATABASE rust_iam TO iam_migrator, iam_runtime;
+GRANT CREATE ON DATABASE rust_iam TO iam_migrator;
+GRANT USAGE, CREATE ON SCHEMA public TO iam_migrator;
+GRANT USAGE ON SCHEMA public TO iam_runtime;
+SQL
