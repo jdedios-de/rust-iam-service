@@ -8,6 +8,7 @@ use crate::application::ports::token_verifier::{TokenVerifier, TokenVerifierErro
 struct AccessTokenClaims {
     sub: String,
     user_id: String,
+    auth_version: i64,
     exp: usize,
     iss: String,
 }
@@ -50,6 +51,7 @@ impl TokenVerifier for JwtTokenVerifier {
         Ok(VerifiedToken {
             identity_id,
             user_id,
+            auth_version: claims.auth_version,
         })
     }
 }
