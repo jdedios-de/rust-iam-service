@@ -16,10 +16,14 @@ assert_true() {
     printf 'PASS: %s\n' "$label"
 }
 
-assert_true "runtime is not a PostgreSQL superuser or role/database administrator" "$IAM_RUNTIME_DATABASE_URL" \
-    "SELECT NOT rolsuper AND NOT rolcreatedb AND NOT rolcreaterole AND NOT rolreplication AND NOT rolbypassrls FROM pg_roles WHERE rolname = current_user"
-assert_true "migration role is not a PostgreSQL superuser or role/database administrator" "$IAM_RUNTIME_DATABASE_URL" \
-    "SELECT NOT rolsuper AND NOT rolcreatedb AND NOT rolcreaterole AND NOT rolreplication AND NOT rolbypassrls FROM pg_roles WHERE rolname = 'iam_migrator'"
+assert_true "runtime has only restricted login attributes" "$IAM_RUNTIME_DATABASE_URL" \
+    "SELECT rolcanlogin AND NOT rolsuper AND NOT rolcreatedb AND NOT rolcreaterole AND NOT rolreplication AND NOT rolbypassrls AND NOT rolinherit FROM pg_roles WHERE rolname = current_user"
+assert_true "migration role has only restricted login attributes" "$IAM_RUNTIME_DATABASE_URL" \
+    "SELECT rolcanlogin AND NOT rolsuper AND NOT rolcreatedb AND NOT rolcreaterole AND NOT rolreplication AND NOT rolbypassrls AND NOT rolinherit FROM pg_roles WHERE rolname = 'iam_migrator'"
+assert_true "operator has only restricted login attributes" "$IAM_OPERATOR_DATABASE_URL" \
+    "SELECT rolcanlogin AND NOT rolsuper AND NOT rolcreatedb AND NOT rolcreaterole AND NOT rolreplication AND NOT rolbypassrls AND NOT rolinherit FROM pg_roles WHERE rolname = current_user"
+assert_true "application roles have no incoming or outgoing role memberships" "$IAM_RUNTIME_DATABASE_URL" \
+    "SELECT NOT EXISTS (SELECT 1 FROM pg_auth_members WHERE member IN (SELECT oid FROM pg_roles WHERE rolname IN ('iam_migrator', 'iam_runtime', 'iam_operator')) OR roleid IN (SELECT oid FROM pg_roles WHERE rolname IN ('iam_migrator', 'iam_runtime', 'iam_operator')))"
 assert_true "runtime can read identities" "$IAM_RUNTIME_DATABASE_URL" \
     "SELECT has_table_privilege(current_user, 'identities', 'SELECT')"
 assert_true "runtime cannot create objects in the trusted public schema" "$IAM_RUNTIME_DATABASE_URL" \
