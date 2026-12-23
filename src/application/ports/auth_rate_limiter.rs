@@ -6,6 +6,7 @@ use thiserror::Error;
 pub enum AuthRateLimitScope {
     Login,
     Registration,
+    InvitationAcceptance,
 }
 
 #[derive(Debug, Error)]

@@ -1,6 +1,7 @@
 pub mod authorization_repository;
 pub mod connection;
 pub mod identity_repository;
+pub mod invitation_repository;
 pub mod membership_administration_repository;
 pub mod membership_repository;
 pub mod password_credential_repository;
