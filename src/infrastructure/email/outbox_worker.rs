@@ -19,6 +19,11 @@ pub struct EmailOutboxWorker<D, C> {
     max_attempts: i32,
 }
 
+#[derive(Debug)]
+enum OutboxWorkerError {
+    Persistence,
+}
+
 struct ClaimedMessage {
     id: uuid::Uuid,
     encrypted_payload: Option<Vec<u8>>,
@@ -46,7 +51,7 @@ where
             match self.process_one().await {
                 Ok(true) => {}
                 Ok(false) => sleep(Duration::from_secs(1)).await,
-                Err(()) => {
+                Err(OutboxWorkerError::Persistence) => {
                     error!("email outbox worker encountered a persistence error");
                     sleep(Duration::from_secs(2)).await;
                 }
@@ -54,7 +59,7 @@ where
         }
     }
 
-    async fn process_one(&self) -> Result<bool, ()> {
+    async fn process_one(&self) -> Result<bool, OutboxWorkerError> {
         let claimed = sqlx::query_as::<_, (uuid::Uuid, Option<Vec<u8>>, i32, bool)>(
             r#"
             WITH candidate AS (
@@ -85,7 +90,7 @@ where
         .bind(LOCK_SECONDS)
         .fetch_optional(&self.pool)
         .await
-        .map_err(|_| ())?;
+        .map_err(|_| OutboxWorkerError::Persistence)?;
 
         let Some((id, encrypted_payload, attempt_count, invitation_active)) = claimed else {
             return Ok(false);
@@ -150,7 +155,7 @@ where
                     .bind("provider_transient_failure")
                     .execute(&self.pool)
                     .await
-                    .map_err(|_| ())?;
+                    .map_err(|_| OutboxWorkerError::Persistence)?;
                     warn!(outbox_id = %claimed.id, attempt = claimed.attempt_count, "email delivery will be retried");
                 }
             }
@@ -158,7 +163,7 @@ where
         Ok(true)
     }
 
-    async fn mark_sent(&self, id: uuid::Uuid) -> Result<(), ()> {
+    async fn mark_sent(&self, id: uuid::Uuid) -> Result<(), OutboxWorkerError> {
         sqlx::query(
             r#"
             UPDATE email_outbox
@@ -175,11 +180,11 @@ where
         .bind(id)
         .execute(&self.pool)
         .await
-        .map_err(|_| ())?;
+        .map_err(|_| OutboxWorkerError::Persistence)?;
         Ok(())
     }
 
-    async fn mark_failed(&self, id: uuid::Uuid, code: &'static str) -> Result<(), ()> {
+    async fn mark_failed(&self, id: uuid::Uuid, code: &'static str) -> Result<(), OutboxWorkerError> {
         sqlx::query(
             r#"
             UPDATE email_outbox
@@ -195,7 +200,7 @@ where
         .bind(code)
         .execute(&self.pool)
         .await
-        .map_err(|_| ())?;
+        .map_err(|_| OutboxWorkerError::Persistence)?;
         Ok(())
     }
 }
