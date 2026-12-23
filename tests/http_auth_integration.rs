@@ -1671,6 +1671,7 @@ async fn password_change_rolls_back_when_refresh_token_revocation_fails() {
         RETURNS trigger AS $$
         BEGIN
             RAISE EXCEPTION 'injected refresh-token revocation failure';
+            RETURN NEW;
         END;
         $$ LANGUAGE plpgsql
         "#,
