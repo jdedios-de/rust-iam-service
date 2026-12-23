@@ -163,7 +163,6 @@ async fn build_test_app_state() -> (AppState, sqlx::PgPool) {
     let change_password = Arc::new(ChangePassword::new(
         PostgresPasswordCredentialRepository::new(pool.clone()),
         Argon2PasswordHasher,
-        PostgresRefreshTokenRepository::new(pool.clone()),
     ));
 
     let manage_membership = Arc::new(ManageMembership::new(
@@ -1475,4 +1474,136 @@ async fn invitation_acceptance_requires_authentication_and_rejects_unknown_token
         .dispatch()
         .await;
     assert_eq!(unknown_token.status(), Status::NotFound);
+}
+
+
+#[tokio::test]
+async fn tenant_admin_cannot_suspend_themselves_or_another_admin_membership() {
+    let (state, database) = build_test_app_state().await;
+    let rate_limiter: Arc<dyn AuthRateLimiter> = Arc::new(AllowAllRateLimiter);
+    let client_ip_config = build_client_ip_config(&[]).expect("valid test client IP configuration");
+    let client = Client::tracked(build_rocket(
+        state,
+        rate_limiter,
+        client_ip_config,
+        database.clone(),
+    ))
+    .await
+    .expect("Could not create Rocket test client");
+
+    let password = "StrongPassword123!";
+    let actor_email = format!("membership-admin-{}@example.com", Uuid::new_v4());
+    let actor_user_id = Uuid::new_v4();
+    let actor_registration = client
+        .post("/api/v1/auth/register")
+        .remote(TEST_REMOTE)
+        .header(ContentType::JSON)
+        .body(
+            json!({"user_id": actor_user_id, "email": actor_email, "password": password})
+                .to_string(),
+        )
+        .dispatch()
+        .await;
+    assert_eq!(actor_registration.status(), Status::Ok);
+
+    let actor_login = client
+        .post("/api/v1/auth/login")
+        .remote(TEST_REMOTE)
+        .header(ContentType::JSON)
+        .body(json!({"email": actor_email, "password": password}).to_string())
+        .dispatch()
+        .await;
+    assert_eq!(actor_login.status(), Status::Ok);
+    let actor_body: Value =
+        serde_json::from_str(&actor_login.into_string().await.expect("actor login body"))
+            .expect("valid actor login JSON");
+    let actor_token = actor_body["access_token"].as_str().unwrap();
+    let actor_id = Uuid::parse_str(actor_body["identity_id"].as_str().unwrap()).unwrap();
+
+    let target_email = format!("membership-target-{}@example.com", Uuid::new_v4());
+    let target_registration = client
+        .post("/api/v1/auth/register")
+        .remote(TEST_REMOTE)
+        .header(ContentType::JSON)
+        .body(
+            json!({
+                "user_id": Uuid::new_v4(),
+                "email": target_email,
+                "password": password
+            })
+            .to_string(),
+        )
+        .dispatch()
+        .await;
+    assert_eq!(target_registration.status(), Status::Ok);
+    let target_identity_id: Uuid = sqlx::query_scalar(
+        "SELECT id FROM identities WHERE email = $1",
+    )
+    .bind(&target_email)
+    .fetch_one(&database)
+    .await
+    .expect("target identity exists");
+
+    let organization_id: Uuid =
+        sqlx::query_scalar("SELECT id FROM organizations WHERE code = 'default'")
+            .fetch_one(&database)
+            .await
+            .expect("default organization");
+
+    sqlx::query(
+        r#"INSERT INTO identity_roles (identity_id, organization_id, role_id)
+           SELECT $1, $2, id FROM roles WHERE code = 'ADMIN'"#,
+    )
+    .bind(actor_id)
+    .bind(organization_id)
+    .execute(&database)
+    .await
+    .expect("grant actor tenant ADMIN role");
+    sqlx::query(
+        r#"INSERT INTO identity_roles (identity_id, organization_id, role_id)
+           SELECT $1, $2, id FROM roles WHERE code = 'ADMIN'"#,
+    )
+    .bind(target_identity_id)
+    .bind(organization_id)
+    .execute(&database)
+    .await
+    .expect("grant target tenant ADMIN role");
+
+    let auth_header = Header::new("Authorization", format!("Bearer {actor_token}"));
+    let org_header = Header::new("X-Organization-ID", organization_id.to_string());
+
+    let self_change = client
+        .patch(format!(
+            "/api/v1/organizations/{organization_id}/admin/memberships/{actor_id}/status"
+        ))
+        .header(auth_header.clone())
+        .header(org_header.clone())
+        .header(ContentType::JSON)
+        .body(json!({"status": "suspended", "reason": "self suspension test"}).to_string())
+        .dispatch()
+        .await;
+    assert_eq!(self_change.status(), Status::Forbidden);
+
+    let admin_change = client
+        .patch(format!(
+            "/api/v1/organizations/{organization_id}/admin/memberships/{target_identity_id}/status"
+        ))
+        .header(auth_header)
+        .header(org_header)
+        .header(ContentType::JSON)
+        .body(json!({"status": "suspended", "reason": "peer admin test"}).to_string())
+        .dispatch()
+        .await;
+    assert_eq!(admin_change.status(), Status::Forbidden);
+
+    let statuses: Vec<String> = sqlx::query_scalar(
+        "SELECT status FROM identity_organizations WHERE organization_id = $1 AND identity_id = ANY($2) ORDER BY identity_id",
+    )
+    .bind(organization_id)
+    .bind(vec![actor_id, target_identity_id])
+    .fetch_all(&database)
+    .await
+    .expect("membership statuses remain queryable");
+    assert_eq!(statuses.len(), 2);
+    assert!(statuses.iter().all(|status| status == "active"));
 }
