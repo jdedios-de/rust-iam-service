@@ -21,6 +21,7 @@ This is an actively developed project, not a claim of production certification. 
 - Secure refresh-token generation, hashed persistence, rotation, and reuse detection.
 - Refresh-token family revocation after detected reuse.
 - Logout and password changes with refresh-token revocation.
+- Locking or disabling an identity revokes all refresh sessions transactionally.
 - Redis-backed login, registration, and password-change rate limiting (five requests per minute per client IP by default).
 
 ### Tenant-aware authorization
