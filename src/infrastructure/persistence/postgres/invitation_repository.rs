@@ -231,6 +231,9 @@ impl InvitationRepository for PostgresInvitationRepository {
             .await
             .map_err(|_| InvitationRepositoryError::Persistence)?;
         } else {
+            if existing.as_deref() == Some("active") {
+                return Err(InvitationRepositoryError::NotFoundOrInvalid);
+            }
             sqlx::query(
                 r#"UPDATE identity_organizations
                    SET status = 'active', updated_at = NOW(), suspended_at = NULL, deactivated_at = NULL
