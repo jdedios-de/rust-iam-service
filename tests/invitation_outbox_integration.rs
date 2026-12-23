@@ -19,7 +19,10 @@ use rust_iam_service::{
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
-async fn claim_outbox_row(pool: &sqlx::PgPool, invitation_id: Uuid) -> Result<Option<Uuid>, sqlx::Error> {
+async fn claim_outbox_row(
+    pool: &sqlx::PgPool,
+    invitation_id: Uuid,
+) -> Result<Option<Uuid>, sqlx::Error> {
     sqlx::query_scalar(
         r#"WITH candidate AS (
             SELECT id FROM email_outbox
@@ -182,15 +185,30 @@ async fn invitation_and_outbox_are_atomic() {
     });
     let (result_a, result_b) = tokio::join!(create_a, create_b);
     if pending_count <= 499 {
-        assert_ne!(result_a.is_ok(), result_b.is_ok(), "only one concurrent invitation may consume the final organization quota slot");
+        assert_ne!(
+            result_a.is_ok(),
+            result_b.is_ok(),
+            "only one concurrent invitation may consume the final organization quota slot"
+        );
         assert!(
-            matches!(result_a.as_ref(), Err(InvitationRepositoryError::QuotaExceeded))
-                || matches!(result_b.as_ref(), Err(InvitationRepositoryError::QuotaExceeded)),
+            matches!(
+                result_a.as_ref(),
+                Err(InvitationRepositoryError::QuotaExceeded)
+            ) || matches!(
+                result_b.as_ref(),
+                Err(InvitationRepositoryError::QuotaExceeded)
+            ),
             "the competing request must be rejected by the quota"
         );
     } else {
-        assert!(matches!(result_a.as_ref(), Err(InvitationRepositoryError::QuotaExceeded)));
-        assert!(matches!(result_b.as_ref(), Err(InvitationRepositoryError::QuotaExceeded)));
+        assert!(matches!(
+            result_a.as_ref(),
+            Err(InvitationRepositoryError::QuotaExceeded)
+        ));
+        assert!(matches!(
+            result_b.as_ref(),
+            Err(InvitationRepositoryError::QuotaExceeded)
+        ));
     }
 
     for (id, result) in concurrent_ids.into_iter().zip([result_a, result_b]) {
@@ -217,7 +235,9 @@ async fn invitation_and_outbox_are_atomic() {
     let claim_a = claim_a.expect("first worker claim query failed");
     let claim_b = claim_b.expect("second worker claim query failed");
     assert_ne!(claim_a.is_some(), claim_b.is_some());
-    let first_token = claim_a.or(claim_b).expect("one worker should claim the row");
+    let first_token = claim_a
+        .or(claim_b)
+        .expect("one worker should claim the row");
 
     sqlx::query("UPDATE email_outbox SET locked_until = NOW() - INTERVAL '1 second' WHERE invitation_id = $1")
         .bind(successful_invitation_id)
@@ -261,7 +281,10 @@ async fn invitation_and_outbox_are_atomic() {
     .expect("Could not schedule transient retry");
     assert_eq!(retry_scheduled.rows_affected(), 1);
     assert!(
-        claim_outbox_row(&pool, successful_invitation_id).await.unwrap().is_none(),
+        claim_outbox_row(&pool, successful_invitation_id)
+            .await
+            .unwrap()
+            .is_none(),
         "a retry must not be claimable before next_attempt_at"
     );
     sqlx::query("UPDATE email_outbox SET next_attempt_at = NOW() - INTERVAL '1 second' WHERE invitation_id = $1 AND status = 'pending'")

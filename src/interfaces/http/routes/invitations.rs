@@ -153,7 +153,7 @@ fn map_error(error: ManageInvitationError) -> (Status, Json<InvitationApiError>)
         ManageInvitationError::QuotaExceeded => (
             Status::TooManyRequests,
             "The organization has reached its pending invitation quota",
-        )
+        ),
     };
     (
         status,

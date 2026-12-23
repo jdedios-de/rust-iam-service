@@ -24,9 +24,16 @@ pub trait AuthRateLimiter: Send + Sync {
         scope: AuthRateLimitScope,
         client_ip: IpAddr,
     ) -> Result<bool, AuthRateLimiterError>;
-    async fn check_subject(&self, scope: AuthRateLimitScope, subject: &str, limit: u32, window: Duration) -> Result<bool, AuthRateLimiterError> {
+    async fn check_subject(
+        &self,
+        scope: AuthRateLimitScope,
+        subject: &str,
+        limit: u32,
+        window: Duration,
+    ) -> Result<bool, AuthRateLimiterError> {
         let _ = (subject, limit, window);
-        self.check(scope, IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED)).await
+        self.check(scope, IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED))
+            .await
     }
     async fn health_check(&self) -> Result<(), AuthRateLimiterError>;
 }

@@ -40,16 +40,30 @@ impl RedisRateLimiter {
         }
     }
     fn key(scope: AuthRateLimitScope, client_ip: IpAddr) -> String {
-        format!("rust-iam:rate-limit:{}:{client_ip}", Self::scope_name(scope))
+        format!(
+            "rust-iam:rate-limit:{}:{client_ip}",
+            Self::scope_name(scope)
+        )
     }
-    async fn check_key(&self, key: String, limit: u32, window: Duration) -> Result<bool, AuthRateLimiterError> {
+    async fn check_key(
+        &self,
+        key: String,
+        limit: u32,
+        window: Duration,
+    ) -> Result<bool, AuthRateLimiterError> {
         let window_ms = window.as_millis().max(1) as u64;
         let script = Script::new(RATE_LIMIT_SCRIPT);
         let mut connection = self.connection.clone();
-        let allowed: i32 = script.key(key).arg(window_ms).arg(limit).invoke_async(&mut connection).await.map_err(|error| {
-            tracing::error!("Redis rate limiter error: {error}");
-            AuthRateLimiterError::Unavailable
-        })?;
+        let allowed: i32 = script
+            .key(key)
+            .arg(window_ms)
+            .arg(limit)
+            .invoke_async(&mut connection)
+            .await
+            .map_err(|error| {
+                tracing::error!("Redis rate limiter error: {error}");
+                AuthRateLimiterError::Unavailable
+            })?;
         Ok(allowed == 1)
     }
 }
@@ -61,12 +75,23 @@ impl AuthRateLimiter for RedisRateLimiter {
         scope: AuthRateLimitScope,
         client_ip: IpAddr,
     ) -> Result<bool, AuthRateLimiterError> {
-        self.check_key(Self::key(scope, client_ip), self.limit, self.window).await
+        self.check_key(Self::key(scope, client_ip), self.limit, self.window)
+            .await
     }
 
-    async fn check_subject(&self, scope: AuthRateLimitScope, subject: &str, limit: u32, window: Duration) -> Result<bool, AuthRateLimiterError> {
+    async fn check_subject(
+        &self,
+        scope: AuthRateLimitScope,
+        subject: &str,
+        limit: u32,
+        window: Duration,
+    ) -> Result<bool, AuthRateLimiterError> {
         let digest = Sha256::digest(subject.as_bytes());
-        let key = format!("rust-iam:rate-limit:{}:subject:{:x}", Self::scope_name(scope), digest);
+        let key = format!(
+            "rust-iam:rate-limit:{}:subject:{:x}",
+            Self::scope_name(scope),
+            digest
+        );
         self.check_key(key, limit, window).await
     }
 

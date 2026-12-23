@@ -86,7 +86,11 @@ impl BrevoSmtpEmailDelivery {
         })
     }
 
-    fn send_blocking(&self, message: EmailMessage, socket_address: SocketAddr) -> Result<(), EmailDeliveryError> {
+    fn send_blocking(
+        &self,
+        message: EmailMessage,
+        socket_address: SocketAddr,
+    ) -> Result<(), EmailDeliveryError> {
         if !validate_header(&message.recipient) {
             return Err(EmailDeliveryError::Permanent);
         }
@@ -97,7 +101,8 @@ impl BrevoSmtpEmailDelivery {
             return Err(EmailDeliveryError::Permanent);
         }
 
-        let socket = TcpStream::connect_timeout(&socket_address, Duration::from_secs(5)).map_err(|_| EmailDeliveryError::Transient)?;
+        let socket = TcpStream::connect_timeout(&socket_address, Duration::from_secs(5))
+            .map_err(|_| EmailDeliveryError::Transient)?;
         socket
             .set_read_timeout(Some(Duration::from_secs(3)))
             .map_err(|_| EmailDeliveryError::Transient)?;
@@ -175,7 +180,10 @@ impl EmailDelivery for BrevoSmtpEmailDelivery {
         .await
         .map_err(|_| EmailDeliveryError::Transient)?
         .map_err(|_| EmailDeliveryError::Transient)?;
-        let socket_address = addresses.into_iter().next().ok_or(EmailDeliveryError::Transient)?;
+        let socket_address = addresses
+            .into_iter()
+            .next()
+            .ok_or(EmailDeliveryError::Transient)?;
         let adapter = self.clone();
         task::spawn_blocking(move || adapter.send_blocking(message, socket_address))
             .await

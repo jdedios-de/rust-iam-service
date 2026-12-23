@@ -71,7 +71,8 @@ where
             }
 
             if last_retention_cleanup.elapsed() >= Duration::from_secs(24 * 60 * 60) {
-                if let Err(OutboxWorkerError::Persistence) = self.cleanup_retained_messages().await {
+                if let Err(OutboxWorkerError::Persistence) = self.cleanup_retained_messages().await
+                {
                     warn!("email outbox retention cleanup failed");
                 }
                 last_retention_cleanup = Instant::now();
@@ -90,8 +91,11 @@ where
                 .await
                 .map_err(|_| OutboxWorkerError::Persistence)?;
         let count = |state: &str| {
-            states.iter().find(|(name, _)| name == state)
-                .map(|(_, value)| *value).unwrap_or(0)
+            states
+                .iter()
+                .find(|(name, _)| name == state)
+                .map(|(_, value)| *value)
+                .unwrap_or(0)
         };
         let oldest_pending_age: i64 = sqlx::query_scalar(
             r#"SELECT COALESCE(
@@ -106,7 +110,10 @@ where
         .map_err(|_| OutboxWorkerError::Persistence)?;
 
         crate::interfaces::http::metrics::set_email_outbox_snapshot(
-            count("pending"), count("processing"), count("sent"), count("failed"),
+            count("pending"),
+            count("processing"),
+            count("sent"),
+            count("failed"),
             oldest_pending_age,
         );
         Ok(())
@@ -164,30 +171,41 @@ where
         .await
         .map_err(|_| OutboxWorkerError::Persistence)?;
 
-        let Some((id, encrypted_payload, attempt_count, invitation_active, claim_token)) = claimed else {
+        let Some((id, encrypted_payload, attempt_count, invitation_active, claim_token)) = claimed
+        else {
             return Ok(false);
         };
-        let claimed = ClaimedMessage { id, encrypted_payload, attempt_count, invitation_active, claim_token };
+        let claimed = ClaimedMessage {
+            id,
+            encrypted_payload,
+            attempt_count,
+            invitation_active,
+            claim_token,
+        };
 
         if !claimed.invitation_active {
-            self.mark_failed(claimed.id, claimed.claim_token, "invitation_inactive").await?;
+            self.mark_failed(claimed.id, claimed.claim_token, "invitation_inactive")
+                .await?;
             return Ok(true);
         }
         let Some(ciphertext) = claimed.encrypted_payload else {
-            self.mark_failed(claimed.id, claimed.claim_token, "payload_missing").await?;
+            self.mark_failed(claimed.id, claimed.claim_token, "payload_missing")
+                .await?;
             return Ok(true);
         };
         let plaintext = match self.cipher.decrypt(&ciphertext).await {
             Ok(value) => value,
             Err(_) => {
-                self.mark_failed(claimed.id, claimed.claim_token, "payload_decryption_failed").await?;
+                self.mark_failed(claimed.id, claimed.claim_token, "payload_decryption_failed")
+                    .await?;
                 return Ok(true);
             }
         };
         let message: EmailMessage = match serde_json::from_slice(&plaintext) {
             Ok(value) => value,
             Err(_) => {
-                self.mark_failed(claimed.id, claimed.claim_token, "payload_invalid").await?;
+                self.mark_failed(claimed.id, claimed.claim_token, "payload_invalid")
+                    .await?;
                 return Ok(true);
             }
         };
@@ -225,7 +243,8 @@ where
         .await
         .map_err(|_| OutboxWorkerError::Persistence)?;
         if !invitation_active {
-            self.mark_failed(claimed.id, claimed.claim_token, "invitation_inactive").await?;
+            self.mark_failed(claimed.id, claimed.claim_token, "invitation_inactive")
+                .await?;
             return Ok(true);
         }
 
@@ -244,13 +263,21 @@ where
                 }
             }
             Err(EmailDeliveryError::Permanent) => {
-                self.mark_failed(claimed.id, claimed.claim_token, "provider_permanent_rejection").await?;
+                self.mark_failed(
+                    claimed.id,
+                    claimed.claim_token,
+                    "provider_permanent_rejection",
+                )
+                .await?;
                 crate::interfaces::http::metrics::record_email_outbox_delivery("permanent_failure");
             }
             Err(EmailDeliveryError::Transient) => {
                 if claimed.attempt_count >= self.max_attempts {
-                    self.mark_failed(claimed.id, claimed.claim_token, "max_attempts_exceeded").await?;
-                    crate::interfaces::http::metrics::record_email_outbox_delivery("transient_failure");
+                    self.mark_failed(claimed.id, claimed.claim_token, "max_attempts_exceeded")
+                        .await?;
+                    crate::interfaces::http::metrics::record_email_outbox_delivery(
+                        "transient_failure",
+                    );
                 } else {
                     let delay = retry_delay_seconds(claimed.attempt_count);
                     let result = sqlx::query(
@@ -273,7 +300,9 @@ where
                     .await
                     .map_err(|_| OutboxWorkerError::Persistence)?;
                     if result.rows_affected() == 1 {
-                        crate::interfaces::http::metrics::record_email_outbox_delivery("transient_failure");
+                        crate::interfaces::http::metrics::record_email_outbox_delivery(
+                            "transient_failure",
+                        );
                         warn!(outbox_id = %claimed.id, attempt = claimed.attempt_count, "email delivery will be retried");
                     }
                 }
