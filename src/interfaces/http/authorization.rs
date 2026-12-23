@@ -102,14 +102,11 @@ impl<'r> FromRequest<'r> for TenantAuthorization {
         };
 
         let identity_id = IdentityId::new(verified.identity_id);
-        let identity = match state.identity_repository.find_by_id(&identity_id).await {
+        match state.identity_repository.find_by_id(&identity_id).await {
             Ok(Some(identity))
                 if identity.can_authenticate()
                     && identity.user_id().as_uuid() == verified.user_id
-                    && identity.auth_version() == verified.auth_version =>
-            {
-                identity
-            }
+                    && identity.auth_version() == verified.auth_version => {}
             Ok(Some(_)) | Ok(None) => {
                 return Outcome::Error((
                     Status::Unauthorized,
@@ -122,8 +119,7 @@ impl<'r> FromRequest<'r> for TenantAuthorization {
                     TenantAuthorizationError::AuthorizationUnavailable,
                 ));
             }
-        };
-        let _ = identity;
+        }
         let repository: &dyn AuthorizationRepository = state.authorization_repository.as_ref();
 
         match repository
