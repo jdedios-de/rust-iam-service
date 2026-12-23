@@ -130,9 +130,7 @@ where
                 if claimed.attempt_count >= self.max_attempts {
                     self.mark_failed(claimed.id, "max_attempts_exceeded").await?;
                 } else {
-                    let exponent = (claimed.attempt_count - 1).clamp(0, 10) as u32;
-                    let delay = (30_i64.saturating_mul(2_i64.pow(exponent)))
-                        .min(MAX_BACKOFF_SECONDS);
+                    let delay = retry_delay_seconds(claimed.attempt_count);
                     sqlx::query(
                         r#"
                         UPDATE email_outbox
@@ -195,5 +193,23 @@ where
         .await
         .map_err(|_| ())?;
         Ok(())
+    }
+}
+
+fn retry_delay_seconds(attempt_count: i32) -> i64 {
+    let exponent = (attempt_count - 1).clamp(0, 10) as u32;
+    30_i64.saturating_mul(2_i64.pow(exponent)).min(MAX_BACKOFF_SECONDS)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn retry_backoff_doubles_and_caps_at_one_hour() {
+        assert_eq!(retry_delay_seconds(1), 30);
+        assert_eq!(retry_delay_seconds(2), 60);
+        assert_eq!(retry_delay_seconds(3), 120);
+        assert_eq!(retry_delay_seconds(20), MAX_BACKOFF_SECONDS);
     }
 }
