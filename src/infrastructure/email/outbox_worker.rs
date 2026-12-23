@@ -184,7 +184,11 @@ where
         Ok(())
     }
 
-    async fn mark_failed(&self, id: uuid::Uuid, code: &'static str) -> Result<(), OutboxWorkerError> {
+    async fn mark_failed(
+        &self,
+        id: uuid::Uuid,
+        code: &'static str,
+    ) -> Result<(), OutboxWorkerError> {
         sqlx::query(
             r#"
             UPDATE email_outbox
