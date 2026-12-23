@@ -1,6 +1,10 @@
 use std::sync::Arc;
 
-use crate::application::ports::authorization_repository::AuthorizationRepository;
+use crate::application::ports::{
+    authorization_repository::AuthorizationRepository,
+    identity_repository::IdentityRepository,
+    role_repository::RoleRepository,
+};
 
 use crate::application::use_cases::{
     authenticate_identity::AuthenticateIdentity, change_password::ChangePassword,
@@ -13,6 +17,7 @@ use crate::infrastructure::{
     audit_log::AuditLogger,
     persistence::postgres::{
         identity_repository::PostgresIdentityRepository,
+        role_repository::PostgresRoleRepository,
         invitation_repository::PostgresInvitationRepository,
         membership_administration_repository::PostgresMembershipAdministrationRepository,
         password_credential_repository::PostgresPasswordCredentialRepository,
@@ -62,6 +67,8 @@ pub type InvitationManagementUseCase = ManageInvitation<
 
 pub struct AppState {
     pub authorization_repository: Arc<dyn AuthorizationRepository>,
+    pub identity_repository: Arc<dyn IdentityRepository>,
+    pub role_repository: Arc<dyn RoleRepository>,
     pub register_identity: Arc<RegistrationUseCase>,
     pub authenticate_identity: Arc<AuthenticationUseCase>,
     pub refresh_identity: Arc<RefreshUseCase>,
