@@ -8,7 +8,7 @@ The service implements identity registration and authentication, tenant-aware au
 
 **Implementation Tasks 1–9 are complete and merged into main.** The current repository includes the authorization schema and domain contracts, tenant-scoped authorization, membership lifecycle operations, invitation lifecycle, email delivery, platform-admin/outbox operations, and protected HTTP routes.
 
-This is an actively developed project, not a claim of production certification. Production deployment still requires environment-specific security, TLS, secrets, backup, retention, alert delivery, and recovery configuration. The current Task 10 review and outstanding production-readiness findings are tracked in [Task 10 Security Review](docs/task-10-security-review.md).
+This is an actively developed project, not a claim of production certification. Production deployment still requires environment-specific security, TLS, secrets, backup, retention, alert delivery, and recovery configuration. The current Task 10 review and outstanding production-readiness findings are tracked in [Task 10 Security Review](docs/task-10-security-review.md). PostgreSQL runtime, migration, and break-glass credentials are separated; see [Database Operations](docs/database-operations.md).
 
 ## Features
 
