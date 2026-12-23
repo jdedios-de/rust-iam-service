@@ -36,11 +36,11 @@ use rust_iam_service::{
             tenant_directory_repository::PostgresTenantDirectoryRepository,
         },
         security::{
-            argon2_password_hasher::Argon2PasswordHasher, jwt_token_issuer::JwtTokenIssuer,
-            jwt_token_verifier::JwtTokenVerifier,
-            refresh_token_generator::SecureRefreshTokenGenerator,
+            argon2_password_hasher::Argon2PasswordHasher,
             invitation_payload_cipher::InvitationPayloadCipher,
             invitation_token_generator::SecureInvitationTokenGenerator,
+            jwt_token_issuer::JwtTokenIssuer, jwt_token_verifier::JwtTokenVerifier,
+            refresh_token_generator::SecureRefreshTokenGenerator,
         },
     },
     interfaces::http::{app_state::AppState, build_rocket},
@@ -1266,7 +1266,6 @@ async fn tenant_admin_can_read_only_the_selected_organization_directory() {
     );
 }
 
-
 #[tokio::test]
 async fn tenant_admin_can_create_list_and_revoke_invitations_over_http() {
     let (state, database) = build_test_app_state().await;
@@ -1287,11 +1286,14 @@ async fn tenant_admin_can_create_list_and_revoke_invitations_over_http() {
         .post("/api/v1/auth/register")
         .remote(TEST_REMOTE)
         .header(ContentType::JSON)
-        .body(json!({
-            "user_id": Uuid::new_v4(),
-            "email": email,
-            "password": password
-        }).to_string())
+        .body(
+            json!({
+                "user_id": Uuid::new_v4(),
+                "email": email,
+                "password": password
+            })
+            .to_string(),
+        )
         .dispatch()
         .await;
     assert_eq!(registration.status(), Status::Ok);
@@ -1304,9 +1306,8 @@ async fn tenant_admin_can_create_list_and_revoke_invitations_over_http() {
         .dispatch()
         .await;
     assert_eq!(login.status(), Status::Ok);
-    let login_body: Value =
-        serde_json::from_str(&login.into_string().await.expect("login body"))
-            .expect("valid login JSON");
+    let login_body: Value = serde_json::from_str(&login.into_string().await.expect("login body"))
+        .expect("valid login JSON");
     let token = login_body["access_token"].as_str().expect("access token");
     let identity_id = Uuid::parse_str(login_body["identity_id"].as_str().expect("identity ID"))
         .expect("valid identity ID");
@@ -1341,9 +1342,13 @@ async fn tenant_admin_can_create_list_and_revoke_invitations_over_http() {
         .dispatch()
         .await;
     assert_eq!(created.status(), Status::Created);
-    let created_body: Value =
-        serde_json::from_str(&created.into_string().await.expect("created invitation body"))
-            .expect("valid invitation JSON");
+    let created_body: Value = serde_json::from_str(
+        &created
+            .into_string()
+            .await
+            .expect("created invitation body"),
+    )
+    .expect("valid invitation JSON");
     let invitation_id = created_body["invitation_id"]
         .as_str()
         .expect("invitation ID")
@@ -1387,12 +1392,18 @@ async fn tenant_admin_can_create_list_and_revoke_invitations_over_http() {
             "/api/v1/organizations/{organization_id}/admin/invitations"
         ))
         .header(Header::new("Authorization", format!("Bearer {token}")))
-        .header(Header::new("X-Organization-ID", organization_id.to_string()))
+        .header(Header::new(
+            "X-Organization-ID",
+            organization_id.to_string(),
+        ))
         .dispatch()
         .await;
     assert_eq!(listed_after_revoke.status(), Status::Ok);
     let after_revoke_body: Value = serde_json::from_str(
-        &listed_after_revoke.into_string().await.expect("invitation list body"),
+        &listed_after_revoke
+            .into_string()
+            .await
+            .expect("invitation list body"),
     )
     .expect("valid invitation list JSON");
     let revoked_invitation = after_revoke_body["invitations"]
@@ -1432,11 +1443,14 @@ async fn invitation_acceptance_requires_authentication_and_rejects_unknown_token
         .post("/api/v1/auth/register")
         .remote(TEST_REMOTE)
         .header(ContentType::JSON)
-        .body(json!({
-            "user_id": Uuid::new_v4(),
-            "email": email,
-            "password": password
-        }).to_string())
+        .body(
+            json!({
+                "user_id": Uuid::new_v4(),
+                "email": email,
+                "password": password
+            })
+            .to_string(),
+        )
         .dispatch()
         .await;
     assert_eq!(registration.status(), Status::Ok);
@@ -1448,9 +1462,8 @@ async fn invitation_acceptance_requires_authentication_and_rejects_unknown_token
         .dispatch()
         .await;
     assert_eq!(login.status(), Status::Ok);
-    let login_body: Value =
-        serde_json::from_str(&login.into_string().await.expect("login body"))
-            .expect("valid login JSON");
+    let login_body: Value = serde_json::from_str(&login.into_string().await.expect("login body"))
+        .expect("valid login JSON");
     let token = login_body["access_token"].as_str().expect("access token");
 
     let unknown_token = client
