@@ -68,7 +68,29 @@ services:
     volumes:
       - ./nginx/conf.d:/etc/nginx/conf.d:ro
     depends_on:
-      app:
+      migrate:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    command: ["/app/iam_migrate"]
+    user: "10001:10001"
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=16m
+    environment:
+      MIGRATOR_DATABASE_URL: ${MIGRATOR_DATABASE_URL}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - database_network
+    restart: "no"
+
+  app:
         condition: service_healthy
     networks:
       - proxy_network
@@ -110,6 +132,8 @@ services:
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
       OTEL_EXPORTER_OTLP_PROTOCOL: grpc
     depends_on:
+      migrate:
+        condition: service_completed_successfully
       postgres:
         condition: service_healthy
       redis:
@@ -132,18 +156,19 @@ services:
     container_name: iam-postgres
     environment:
       POSTGRES_DB: rust_iam
-      POSTGRES_USER: iam_user
+      POSTGRES_USER: iam_bootstrap
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
     ports:
       - "127.0.0.1:5433:5432"
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U iam_user -d rust_iam"]
+      test: ["CMD-SHELL", "pg_isready -U iam_bootstrap -d rust_iam"]
       interval: 10s
       timeout: 5s
       retries: 5
       start_period: 10s
     volumes:
       - postgres_data:/var/lib/postgresql/data
+      - ./scripts/postgres/01-create-app-roles.sh:/docker-entrypoint-initdb.d/01-create-app-roles.sh:ro
     networks:
       - database_network
       - postgres_host_network
