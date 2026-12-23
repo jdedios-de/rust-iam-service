@@ -6,6 +6,8 @@ use crate::application::ports::invitation_repository::{
 };
 use crate::domain::value_objects::{identity_id::IdentityId, organization_id::OrganizationId};
 
+const MAX_PENDING_INVITATIONS_PER_ORGANIZATION: i64 = 500;
+
 #[derive(Clone)]
 pub struct PostgresInvitationRepository {
     pool: PgPool,
@@ -159,6 +161,29 @@ impl InvitationRepository for PostgresInvitationRepository {
             "invitation:create",
         )
         .await?;
+
+        // Serialize quota checks per organization so concurrent administrators
+        // cannot race past the pending-invitation ceiling.
+        let organization_exists: Option<uuid::Uuid> = sqlx::query_scalar(
+            "SELECT id FROM organizations WHERE id = $1 AND status = 'active' FOR UPDATE",
+        )
+        .bind(invitation.organization_id.as_uuid())
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(|_| InvitationRepositoryError::Persistence)?;
+        if organization_exists.is_none() {
+            return Err(InvitationRepositoryError::Forbidden);
+        }
+        let pending_count: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM invitations WHERE organization_id = $1 AND status = 'pending' AND expires_at > NOW()",
+        )
+        .bind(invitation.organization_id.as_uuid())
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(|_| InvitationRepositoryError::Persistence)?;
+        if pending_count >= MAX_PENDING_INVITATIONS_PER_ORGANIZATION {
+            return Err(InvitationRepositoryError::QuotaExceeded);
+        }
 
         let inserted = sqlx::query(
             r#"INSERT INTO invitations

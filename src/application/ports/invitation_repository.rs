@@ -12,6 +12,8 @@ pub enum InvitationRepositoryError {
     AlreadyPending,
     #[error("The actor is not allowed to manage invitations")]
     Forbidden,
+    #[error("The organization has reached its pending invitation quota")]
+    QuotaExceeded,
     #[error("Invitation persistence failed")]
     Persistence,
 }

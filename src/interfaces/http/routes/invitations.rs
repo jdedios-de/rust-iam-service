@@ -150,6 +150,10 @@ fn map_error(error: ManageInvitationError) -> (Status, Json<InvitationApiError>)
         ManageInvitationError::AlreadyPending => {
             (Status::Conflict, "An active invitation already exists")
         }
+        ManageInvitationError::QuotaExceeded => (
+            Status::TooManyRequests,
+            "The organization has reached its pending invitation quota",
+        )
     };
     (
         status,
@@ -175,6 +179,7 @@ fn map_error(error: ManageInvitationError) -> (Status, Json<InvitationApiError>)
         (status = 401, description = "Missing or invalid access token"),
         (status = 403, description = "Invitation permission denied"),
         (status = 409, description = "An active invitation already exists", body = InvitationApiError),
+        (status = 429, description = "Invitation creation rate or organization quota exceeded", body = InvitationApiError),
         (status = 503, description = "Invitation service unavailable", body = InvitationApiError)
     )
 )]

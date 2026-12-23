@@ -31,6 +31,8 @@ pub enum ManageInvitationError {
     Forbidden,
     #[error("An active invitation already exists")]
     AlreadyPending,
+    #[error("The organization has reached its pending invitation quota")]
+    QuotaExceeded,
 }
 
 pub struct ManageInvitation<R, G, C> {
@@ -207,6 +209,7 @@ fn map_rate_limit_error(error: AuthRateLimiterError) -> ManageInvitationError {
 fn map_repository_error(error: InvitationRepositoryError) -> ManageInvitationError {
     match error {
         InvitationRepositoryError::AlreadyPending => ManageInvitationError::AlreadyPending,
+        InvitationRepositoryError::QuotaExceeded => ManageInvitationError::QuotaExceeded,
         InvitationRepositoryError::Forbidden => ManageInvitationError::Forbidden,
         InvitationRepositoryError::NotFoundOrInvalid => ManageInvitationError::InvalidToken,
         InvitationRepositoryError::Persistence => ManageInvitationError::Unavailable,
