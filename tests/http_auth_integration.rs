@@ -28,7 +28,7 @@ use rust_iam_service::{
         logout_identity::LogoutIdentity,
         manage_invitation::ManageInvitation,
         manage_membership::ManageMembership,
-        refresh_identity::RefreshIdentity,
+        refresh_identity::{RefreshIdentity, RefreshIdentityCommand, RefreshIdentityError},
         register_identity::{RegisterIdentity, RegisterIdentityCommand},
     },
     infrastructure::{
@@ -1940,4 +1940,74 @@ async fn locking_identity_revokes_all_refresh_sessions() {
     .await
     .expect("read refresh sessions after lock");
     assert_eq!(active_after, 0);
+}
+
+
+#[tokio::test]
+async fn refresh_rotation_waits_for_identity_status_change() {
+    let (state, database) = build_test_app_state().await;
+    let email = format!("refresh-status-race-{}@example.com", Uuid::new_v4());
+    let password = "StrongPassword123!";
+
+    let registered = state
+        .register_identity
+        .execute(RegisterIdentityCommand {
+            user_id: Uuid::new_v4(),
+            email: email.clone(),
+            password: password.to_owned(),
+        })
+        .await
+        .expect("register refresh test identity");
+    let authenticated = state
+        .authenticate_identity
+        .execute(AuthenticateIdentityCommand {
+            email,
+            password: password.to_owned(),
+        })
+        .await
+        .expect("create refresh session");
+
+    let mut status_change = database.begin().await.expect("begin status transaction");
+    let _: Uuid = sqlx::query_scalar("SELECT id FROM identities WHERE id = $1 FOR UPDATE")
+        .bind(registered.identity_id)
+        .fetch_one(&mut *status_change)
+        .await
+        .expect("lock identity row");
+    sqlx::query("UPDATE identities SET status = 'disabled' WHERE id = $1")
+        .bind(registered.identity_id)
+        .execute(&mut *status_change)
+        .await
+        .expect("disable identity inside transaction");
+
+    let refresh_identity = state.refresh_identity.clone();
+    let refresh_token = authenticated.refresh_token;
+    let refresh = tokio::spawn(async move {
+        refresh_identity
+            .execute(RefreshIdentityCommand { refresh_token })
+            .await
+    });
+
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    assert!(
+        !refresh.is_finished(),
+        "refresh rotation must wait for the identity status transaction"
+    );
+
+    status_change
+        .commit()
+        .await
+        .expect("commit identity disable operation");
+    let result = refresh.await.expect("refresh task should complete");
+    assert!(matches!(
+        result,
+        Err(RefreshIdentityError::InvalidRefreshToken)
+    ));
+
+    let token_count: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM refresh_tokens WHERE identity_id = $1")
+            .bind(registered.identity_id)
+            .fetch_one(&database)
+            .await
+            .expect("refresh token count remains queryable");
+    assert_eq!(token_count, 1, "no replacement refresh token is issued");
 }
