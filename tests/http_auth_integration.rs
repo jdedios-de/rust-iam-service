@@ -1942,7 +1942,6 @@ async fn locking_identity_revokes_all_refresh_sessions() {
     assert_eq!(active_after, 0);
 }
 
-
 #[tokio::test]
 async fn refresh_rotation_waits_for_identity_status_change() {
     let (state, database) = build_test_app_state().await;
