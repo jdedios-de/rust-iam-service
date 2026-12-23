@@ -274,6 +274,32 @@ $task10$;
 
 REVOKE ALL ON FUNCTION accept_invitation_membership(UUID, BIGINT, UUID, BYTEA, TEXT) FROM PUBLIC;
 
+
+-- Token lookup is performed by a SECURITY DEFINER function so the runtime role
+-- can locate invitations without SELECT access to stored token hashes.
+CREATE OR REPLACE FUNCTION find_invitation_by_token(
+    p_token_hash BYTEA,
+    p_normalized_email TEXT
+)
+RETURNS TABLE (
+    invitation_id UUID,
+    organization_id UUID,
+    invitation_status TEXT,
+    expires_at TIMESTAMPTZ
+)
+LANGUAGE SQL
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $task10$
+    SELECT id, organization_id, status, invitations.expires_at
+      FROM invitations
+     WHERE token_hash = p_token_hash
+       AND LOWER(BTRIM(email)) = p_normalized_email
+     FOR UPDATE
+$task10$;
+
+REVOKE ALL ON FUNCTION find_invitation_by_token(BYTEA, TEXT) FROM PUBLIC;
+
 -- The API runtime role receives only the table operations required by HTTP
 -- routes and the outbox worker. Migration ownership and break-glass operations
 -- remain separate. This migration is a no-op in test/development databases
@@ -290,7 +316,7 @@ BEGIN
         EXECUTE 'GRANT SELECT ON organizations, roles, permissions, role_permissions, platform_administrators TO iam_runtime';
         EXECUTE 'GRANT SELECT, UPDATE (status, updated_at, suspended_at, deactivated_at) ON identity_organizations TO iam_runtime';
         EXECUTE 'GRANT SELECT ON identity_roles TO iam_runtime';
-        EXECUTE 'GRANT SELECT ON invitations TO iam_runtime';
+        EXECUTE 'GRANT SELECT (id, organization_id, email, status, created_at, expires_at) ON invitations TO iam_runtime';
         EXECUTE 'GRANT INSERT (id, organization_id, email, token_hash, created_by, expires_at) ON invitations TO iam_runtime';
         EXECUTE 'GRANT UPDATE (status, revoked_by, revoked_at) ON invitations TO iam_runtime';
         EXECUTE 'GRANT SELECT, DELETE ON email_outbox TO iam_runtime';
@@ -304,13 +330,15 @@ BEGIN
         EXECUTE 'GRANT EXECUTE ON FUNCTION create_default_membership_and_user_role(UUID) TO iam_runtime';
         EXECUTE 'GRANT EXECUTE ON FUNCTION reactivate_membership_with_user_role(UUID, UUID, UUID) TO iam_runtime';
         EXECUTE 'GRANT EXECUTE ON FUNCTION accept_invitation_membership(UUID, BIGINT, UUID, BYTEA, TEXT) TO iam_runtime';
+        EXECUTE 'GRANT EXECUTE ON FUNCTION find_invitation_by_token(BYTEA, TEXT) TO iam_runtime';
 
         -- Platform-admin bootstrap state is owned by the separate operator path.
         EXECUTE 'REVOKE ALL ON platform_admin_bootstrap_state FROM iam_runtime';
     END IF;
 
     IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'iam_operator') THEN
-        EXECUTE 'GRANT SELECT ON identities, invitations, email_outbox, platform_administrators, platform_admin_bootstrap_state TO iam_operator';
+        EXECUTE 'GRANT SELECT ON identities, email_outbox, platform_administrators, platform_admin_bootstrap_state TO iam_operator';
+        EXECUTE 'GRANT SELECT (id, status, expires_at) ON invitations TO iam_operator';
         -- PostgreSQL requires UPDATE on a column to take a row lock; the operator only locks identity rows while validating targets.
         EXECUTE 'GRANT UPDATE (updated_at) ON identities TO iam_operator';
         EXECUTE 'GRANT INSERT (identity_id, status) ON platform_administrators TO iam_operator';
