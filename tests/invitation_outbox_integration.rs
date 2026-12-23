@@ -213,6 +213,30 @@ async fn invitation_and_outbox_are_atomic() {
     .expect("Could not renew outbox lease");
     assert_eq!(heartbeat.rows_affected(), 1);
 
+    // A transient failure releases the lease but delays the next attempt.
+    let retry_scheduled = sqlx::query(
+        "UPDATE email_outbox SET status = 'pending', next_attempt_at = NOW() + INTERVAL '30 seconds', locked_until = NULL, lock_token = NULL, last_error_code = 'provider_transient_failure' WHERE invitation_id = $1 AND status = 'processing' AND lock_token = $2",
+    )
+    .bind(successful_invitation_id)
+    .bind(second_token)
+    .execute(&pool)
+    .await
+    .expect("Could not schedule transient retry");
+    assert_eq!(retry_scheduled.rows_affected(), 1);
+    assert!(
+        claim_outbox_row(&pool, successful_invitation_id).await.unwrap().is_none(),
+        "a retry must not be claimable before next_attempt_at"
+    );
+    sqlx::query("UPDATE email_outbox SET next_attempt_at = NOW() - INTERVAL '1 second' WHERE invitation_id = $1 AND status = 'pending'")
+        .bind(successful_invitation_id)
+        .execute(&pool)
+        .await
+        .expect("Could not make retry due");
+    let third_token = claim_outbox_row(&pool, successful_invitation_id)
+        .await
+        .expect("retry claim query failed")
+        .expect("due retry should be claimable");
+
     sqlx::query("UPDATE invitations SET status = 'revoked', revoked_by = $2, revoked_at = NOW() WHERE id = $1")
         .bind(successful_invitation_id)
         .bind(actor_id.as_uuid())
@@ -223,7 +247,7 @@ async fn invitation_and_outbox_are_atomic() {
         "SELECT EXISTS (SELECT 1 FROM email_outbox o JOIN invitations i ON i.id = o.invitation_id WHERE o.id = (SELECT id FROM email_outbox WHERE invitation_id = $1) AND o.status = 'processing' AND o.lock_token = $2 AND i.status = 'pending' AND i.expires_at > NOW())",
     )
     .bind(successful_invitation_id)
-    .bind(second_token)
+    .bind(third_token)
     .fetch_one(&pool)
     .await
     .expect("Could not check invitation delivery eligibility");
@@ -233,7 +257,7 @@ async fn invitation_and_outbox_are_atomic() {
         "UPDATE email_outbox SET status = 'failed', locked_until = NULL, lock_token = NULL, encrypted_payload = NULL, payload_erased_at = NOW(), last_error_code = 'invitation_inactive' WHERE invitation_id = $1 AND status = 'processing' AND lock_token = $2",
     )
     .bind(successful_invitation_id)
-    .bind(second_token)
+    .bind(third_token)
     .execute(&pool)
     .await
     .expect("Could not cancel stale invitation delivery");
