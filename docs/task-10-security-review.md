@@ -1,8 +1,8 @@
 # Task 10 security review and production-readiness findings
 
-**Review target:** PR #46, commit `3c89452affa7ffef956dd2850d3b855d9f91cd5c`  
+**Review target:** PR #46, including the follow-up database privilege separation changes  
 **Review type:** read-only code, migration, container, CI, and operational-documentation review  
-**Disposition:** the code-level hardening in this PR is valuable, but the service is **not yet production-ready** until the high-priority deployment risks below are addressed.
+**Disposition:** the original database privilege blocker has been addressed in code by separating migration, runtime, and operator credentials. The new path still requires local validation against both a fresh and an existing PostgreSQL volume. Account-aware quotas, outbox lease handling, and independent audit/operational controls remain open. The service is **not yet production-ready**.
 
 This document distinguishes implemented controls from residual risks. A green CI run proves that the configured build, lint, test, and container checks pass; it does not prove that production database privileges, secret distribution, backup recovery, or external audit retention are correctly configured.
 
@@ -21,13 +21,13 @@ This document distinguishes implemented controls from residual risks. A green CI
 
 ### HIGH — Runtime database credentials have migration-level privileges
 
-The current startup path calls `database::initialize`, which creates the application pool and runs SQLx migrations through that same pool. The Compose PostgreSQL service sets `POSTGRES_USER=iam_user`; the official PostgreSQL image creates that bootstrap account as a superuser by default. The API therefore runs with a database credential capable of changing schema and bypassing application-level data protections.
+The original startup path used the API pool to run migrations with the Compose PostgreSQL bootstrap superuser. PR #46 now adds a dedicated `iam_migrate` binary and one-shot Compose migration service, removes migration execution from API startup, provisions separate `iam_migrator`, `iam_runtime`, and `iam_operator` roles, and grants the runtime/operator roles narrowly scoped table and column privileges. The API receives only `DATABASE_URL` for `iam_runtime`; migration and break-glass URLs are not passed into the API container.
 
 **Impact:** compromise of the API process can become compromise of the entire database, including authorization state and the audit chain.
 
-**Required remediation before production:** introduce a one-shot migration execution path using a separately provisioned migration-owner credential, and give the long-running API a narrowly scoped non-owner runtime role. The runtime role should receive only the table operations needed by HTTP routes and the outbox worker; it should not be able to modify platform-administrator grants, role-permission mappings, migration metadata, or audit rows directly. Keep break-glass administration on a separately controlled operator credential. Do not solve this by simply granting the runtime role broad DML on every table.
+**Validation required:** run `docker compose config`; start from a clean test volume and confirm role creation, migrations, and API startup; then validate the upgrade path against a copy of an existing volume without deleting it. Confirm the runtime role cannot alter platform-admin grants, role-permission mappings, migration metadata, or audit rows, and confirm the operator binary works with `iam_operator` only.
 
-**Status:** documented but not fixed by this PR yet. Treat as a production deployment blocker.
+**Status:** implementation added in PR #46; not considered closed until those checks and CI pass. Do not deploy until the existing-volume upgrade path is verified.
 
 ### MEDIUM — Authentication and invitation limits are IP-only
 
@@ -75,7 +75,7 @@ The approved v1 design uses explicit organization predicates and a server-loaded
 
 ## 3. Recommended completion order
 
-1. **Separate migration and runtime database privileges.** This is the first code-level blocker because the current runtime credential is effectively a database superuser in the supplied Compose setup.
+1. **Validate the migration/runtime/operator privilege split.** The implementation is now in PR #46; verify clean-volume initialization, existing-volume provisioning, migrations, and least-privilege behavior.
 2. Add account-aware and organization-level quotas without removing the current IP controls.
 3. Bound SMTP delivery and renew outbox leases; retain documented at-least-once behavior.
 4. Configure independent audit anchoring, verification alerts, secrets management, backup/restore, and incident-response operations in the target deployment environment.
@@ -83,4 +83,4 @@ The approved v1 design uses explicit organization predicates and a server-loaded
 
 ## 4. Merge and deployment decision
 
-PR #46 should remain a draft until the database privilege split and the agreed application-level remediations are implemented and tested, or until any intentionally deferred items are explicitly accepted as documented deployment risks. Even after merge, production deployment must remain blocked until the operational controls in sections 2 and 3 are configured and verified.
+PR #46 should remain a draft until the database privilege split is validated, the outbox and rate-limit findings are either remediated or explicitly accepted, and exact-head CI is green. Even after merge, production deployment must remain blocked until the independent audit anchoring, secrets, backup/restore, TLS, alerting, and incident-response controls in sections 2 and 3 are configured and verified.
