@@ -1,0 +1,49 @@
+use async_trait::async_trait;
+use chrono::{DateTime, Utc};
+use thiserror::Error;
+
+use crate::domain::value_objects::{identity_id::IdentityId, organization_id::OrganizationId};
+
+#[derive(Debug, Error)]
+pub enum InvitationRepositoryError {
+    #[error("Invitation was not found or is no longer valid")]
+    NotFoundOrInvalid,
+    #[error("An active invitation already exists for this email and organization")]
+    AlreadyPending,
+    #[error("The actor is not allowed to manage invitations")]
+    Forbidden,
+    #[error("Invitation persistence failed")]
+    Persistence,
+}
+
+pub struct CreateInvitation {
+    pub actor_id: IdentityId,
+    pub organization_id: OrganizationId,
+    pub email: String,
+    pub token_hash: Vec<u8>,
+    pub expires_at: DateTime<Utc>,
+    pub request_id: Option<String>,
+}
+
+#[async_trait]
+pub trait InvitationRepository: Send + Sync {
+    async fn create(&self, invitation: CreateInvitation) -> Result<(), InvitationRepositoryError>;
+
+    async fn revoke(
+        &self,
+        actor_id: IdentityId,
+        organization_id: OrganizationId,
+        invitation_id: uuid::Uuid,
+        request_id: Option<String>,
+    ) -> Result<(), InvitationRepositoryError>;
+
+    /// Atomically validates the token and mailbox identity, activates membership,
+    /// assigns USER only, consumes the invitation, and appends the audit event.
+    async fn accept(
+        &self,
+        identity_id: IdentityId,
+        normalized_email: &str,
+        token_hash: Vec<u8>,
+        request_id: Option<String>,
+    ) -> Result<OrganizationId, InvitationRepositoryError>;
+}
