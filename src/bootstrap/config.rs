@@ -106,7 +106,6 @@ fn optional_env(name: &str) -> Option<String> {
         .filter(|value| !value.trim().is_empty())
 }
 
-
 fn is_secure_invitation_url(value: &str) -> bool {
     let Some((scheme, remainder)) = value.split_once("://") else {
         return false;
@@ -114,27 +113,31 @@ fn is_secure_invitation_url(value: &str) -> bool {
     let authority = remainder.split(['/', '?', '#']).next().unwrap_or_default();
     if authority.is_empty()
         || authority.contains('@')
-        || authority.bytes().any(|byte| byte.is_ascii_whitespace() || byte == b'\\')
+        || authority
+            .bytes()
+            .any(|byte| byte.is_ascii_whitespace() || byte == b'\\')
     {
+        return false;
+    }
+
+    let host_port = authority;
+    let host = if let Some(bracketed) = host_port.strip_prefix('[') {
+        let Some((host, _)) = bracketed.split_once(']') else {
+            return false;
+        };
+        host
+    } else {
+        host_port.split(':').next().unwrap_or_default()
+    };
+    if host.is_empty() {
         return false;
     }
 
     if scheme.eq_ignore_ascii_case("https") {
         return true;
     }
-    if !scheme.eq_ignore_ascii_case("http") {
-        return false;
-    }
-
-    let host_port = authority;
-    let host = if let Some(bracketed) = host_port.strip_prefix('[') {
-        bracketed.split(']').next().unwrap_or_default()
-    } else {
-        host_port.split(':').next().unwrap_or_default()
-    };
-    host.eq_ignore_ascii_case("localhost")
+    scheme.eq_ignore_ascii_case("http") && host.eq_ignore_ascii_case("localhost")
 }
-
 pub(crate) fn validate_jwt_secret(secret: &str) -> Result<(), &'static str> {
     if secret.as_bytes().len() < 32 {
         return Err("JWT_SECRET must be at least 32 bytes; use a cryptographically random secret");
@@ -145,7 +148,6 @@ pub(crate) fn validate_jwt_secret(secret: &str) -> Result<(), &'static str> {
 #[cfg(test)]
 mod tests {
     use super::{is_secure_invitation_url, validate_jwt_secret};
-
 
     #[test]
     fn only_allows_http_for_the_exact_localhost_host() {
