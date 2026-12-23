@@ -910,3 +910,72 @@ async fn protected_administration_routes_require_authentication_and_tenant_conte
         .await;
     assert_eq!(missing_tenant.status(), Status::BadRequest);
 }
+
+
+#[tokio::test]
+async fn protected_administration_routes_deny_identity_without_tenant_membership() {
+    let (state, database) = build_test_app_state().await;
+    let rate_limiter: Arc<dyn AuthRateLimiter> = Arc::new(AllowAllRateLimiter);
+    let client_ip_config =
+        build_client_ip_config(&[]).expect("valid test client IP configuration");
+    let rocket = build_rocket(state, rate_limiter, client_ip_config, database);
+    let client = Client::tracked(rocket)
+        .await
+        .expect("Could not create Rocket test client");
+
+    let email = format!("tenant-isolation-{}@example.test", Uuid::new_v4());
+    let password = "StrongPassword123!";
+    let registration = client
+        .post("/api/v1/auth/register")
+        .header(ContentType::JSON)
+        .body(
+            json!({
+                "user_id": Uuid::new_v4(),
+                "email": email,
+                "password": password
+            })
+            .to_string(),
+        )
+        .dispatch()
+        .await;
+    assert_eq!(registration.status(), Status::Ok);
+
+    let login = client
+        .post("/api/v1/auth/login")
+        .remote(TEST_REMOTE)
+        .header(ContentType::JSON)
+        .body(json!({"email": email, "password": password}).to_string())
+        .dispatch()
+        .await;
+    assert_eq!(login.status(), Status::Ok);
+    let login_body: Value = serde_json::from_str(
+        &login.into_string().await.expect("Login response should have a body"),
+    )
+    .expect("Login response should be valid JSON");
+    let access_token = login_body["access_token"]
+        .as_str()
+        .expect("Login response should include an access token");
+
+    // Registration grants membership only in the default organization.
+    // A different organization UUID must not resolve an authorization principal.
+    let other_organization_id = Uuid::new_v4();
+    let target_identity_id = Uuid::new_v4();
+    let response = client
+        .patch(format!(
+            "/api/v1/organizations/{other_organization_id}/admin/identities/{target_identity_id}/status"
+        ))
+        .header(Header::new(
+            "Authorization",
+            format!("Bearer {access_token}"),
+        ))
+        .header(Header::new(
+            "X-Organization-ID",
+            other_organization_id.to_string(),
+        ))
+        .header(ContentType::JSON)
+        .body(json!({"status": "locked", "reason": "tenant isolation test"}).to_string())
+        .dispatch()
+        .await;
+
+    assert_eq!(response.status(), Status::Forbidden);
+}
