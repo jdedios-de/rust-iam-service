@@ -6,7 +6,6 @@ use crate::application::ports::{
         PasswordCredentialRepository, PasswordCredentialRepositoryError,
     },
     password_hasher::{PasswordHasher, PasswordHasherError},
-    refresh_token_repository::{RefreshTokenRepository, RefreshTokenRepositoryError},
 };
 use crate::domain::value_objects::identity_id::IdentityId;
 
@@ -28,27 +27,20 @@ pub enum ChangePasswordError {
     ServiceUnavailable,
 }
 
-pub struct ChangePassword<CredentialRepo, Hasher, RefreshRepo> {
+pub struct ChangePassword<CredentialRepo, Hasher> {
     credential_repository: CredentialRepo,
     password_hasher: Hasher,
-    refresh_token_repository: RefreshRepo,
 }
 
-impl<CredentialRepo, Hasher, RefreshRepo> ChangePassword<CredentialRepo, Hasher, RefreshRepo>
+impl<CredentialRepo, Hasher> ChangePassword<CredentialRepo, Hasher>
 where
     CredentialRepo: PasswordCredentialRepository,
     Hasher: PasswordHasher,
-    RefreshRepo: RefreshTokenRepository,
 {
-    pub fn new(
-        credential_repository: CredentialRepo,
-        password_hasher: Hasher,
-        refresh_token_repository: RefreshRepo,
-    ) -> Self {
+    pub fn new(credential_repository: CredentialRepo, password_hasher: Hasher) -> Self {
         Self {
             credential_repository,
             password_hasher,
-            refresh_token_repository,
         }
     }
 
@@ -86,15 +78,12 @@ where
             .update_password_hash(new_hash)
             .map_err(|_| ChangePasswordError::ServiceUnavailable)?;
 
+        // Password replacement and refresh-token revocation share one database
+        // transaction so a persistence failure cannot leave old sessions valid.
         self.credential_repository
-            .update(&credential)
+            .update_and_revoke_refresh_tokens(&credential)
             .await
             .map_err(map_repository_error)?;
-
-        self.refresh_token_repository
-            .revoke_all_for_identity(&identity_id)
-            .await
-            .map_err(map_refresh_repository_error)?;
 
         Ok(())
     }
@@ -105,9 +94,5 @@ fn map_repository_error(_: PasswordCredentialRepositoryError) -> ChangePasswordE
 }
 
 fn map_hasher_error(_: PasswordHasherError) -> ChangePasswordError {
-    ChangePasswordError::ServiceUnavailable
-}
-
-fn map_refresh_repository_error(_: RefreshTokenRepositoryError) -> ChangePasswordError {
     ChangePasswordError::ServiceUnavailable
 }
