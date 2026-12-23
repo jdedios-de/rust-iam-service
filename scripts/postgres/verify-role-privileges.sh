@@ -18,6 +18,8 @@ assert_true() {
 
 assert_true "runtime can read identities" "$IAM_RUNTIME_DATABASE_URL" \
     "SELECT has_table_privilege(current_user, 'identities', 'SELECT')"
+assert_true "runtime cannot create objects in the trusted public schema" "$IAM_RUNTIME_DATABASE_URL" \
+    "SELECT NOT has_schema_privilege(current_user, 'public', 'CREATE')"
 assert_true "runtime can execute default membership function" "$IAM_RUNTIME_DATABASE_URL" \
     "SELECT has_function_privilege(current_user, 'create_default_membership_and_user_role(uuid)', 'EXECUTE')"
 assert_true "runtime can execute invitation lookup function" "$IAM_RUNTIME_DATABASE_URL" \
@@ -39,6 +41,8 @@ assert_true "runtime cannot read or rewrite audit rows directly" "$IAM_RUNTIME_D
 
 assert_true "operator can inspect identity identifiers" "$IAM_OPERATOR_DATABASE_URL" \
     "SELECT has_column_privilege(current_user, 'identities', 'id', 'SELECT')"
+assert_true "operator cannot create objects in the trusted public schema" "$IAM_OPERATOR_DATABASE_URL" \
+    "SELECT NOT has_schema_privilege(current_user, 'public', 'CREATE')"
 assert_true "operator can execute the controlled audit append function" "$IAM_OPERATOR_DATABASE_URL" \
     "SELECT has_function_privilege(current_user, 'append_security_audit_event(text,uuid,uuid,text,inet,jsonb)', 'EXECUTE')"
 assert_true "operator cannot read password hashes" "$IAM_OPERATOR_DATABASE_URL" \
