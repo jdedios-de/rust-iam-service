@@ -46,6 +46,10 @@ impl TokenVerifier for JwtTokenVerifier {
         let user_id =
             Uuid::parse_str(&claims.user_id).map_err(|_| TokenVerifierError::InvalidToken)?;
 
+        if claims.auth_version <= 0 {
+            return Err(TokenVerifierError::InvalidToken);
+        }
+
         let _ = (claims.exp, claims.iss);
 
         Ok(VerifiedToken {
