@@ -72,13 +72,12 @@ impl AppConfig {
         {
             return Err("Invitation encryption key and URL base are required when email delivery is enabled".into());
         }
-        if let Some(url) = invitation_url_base.as_deref() {
-            if !(url.starts_with("https://") || url.starts_with("http://localhost")) {
-                return Err(
-                    "INVITATION_URL_BASE must use HTTPS (HTTP is allowed only for localhost)"
-                        .into(),
-                );
-            }
+        if let Some(url) = invitation_url_base.as_deref()
+            && !(url.starts_with("https://") || url.starts_with("http://localhost"))
+        {
+            return Err(
+                "INVITATION_URL_BASE must use HTTPS (HTTP is allowed only for localhost)".into(),
+            );
         }
 
         Ok(Self {
