@@ -1004,7 +1004,8 @@ async fn protected_administration_routes_deny_identity_without_tenant_membership
 async fn self_identity_route_returns_only_the_authenticated_identity() {
     let (state, database) = build_test_app_state().await;
     let rate_limiter: Arc<dyn AuthRateLimiter> = Arc::new(AllowAllRateLimiter);
-    let client_ip_config = build_client_ip_config(&[]).expect("valid test client IP configuration");
+    let client_ip_config =
+        build_client_ip_config(&[]).expect("valid test client IP configuration");
     let client = Client::tracked(build_rocket(
         state,
         rate_limiter,
@@ -1476,7 +1477,6 @@ async fn invitation_acceptance_requires_authentication_and_rejects_unknown_token
     assert_eq!(unknown_token.status(), Status::NotFound);
 }
 
-
 #[tokio::test]
 async fn tenant_admin_cannot_suspend_themselves_or_another_admin_membership() {
     let (state, database) = build_test_app_state().await;
@@ -1597,7 +1597,8 @@ async fn tenant_admin_cannot_suspend_themselves_or_another_admin_membership() {
     assert_eq!(admin_change.status(), Status::Forbidden);
 
     let statuses: Vec<String> = sqlx::query_scalar(
-        "SELECT status FROM identity_organizations WHERE organization_id = $1 AND identity_id = ANY($2) ORDER BY identity_id",
+        "SELECT status FROM identity_organizations \
+         WHERE organization_id = $1 AND identity_id = ANY($2) ORDER BY identity_id",
     )
     .bind(organization_id)
     .bind(vec![actor_id, target_identity_id])
