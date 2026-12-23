@@ -188,7 +188,6 @@ async fn login_and_registration_have_independent_limits() {
     );
 }
 
-
 #[tokio::test]
 async fn password_change_rate_limit_blocks_sixth_request() {
     let client = Client::tracked(build_test_rocket())
