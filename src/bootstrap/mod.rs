@@ -59,6 +59,7 @@ pub async fn build_app(_config: AppConfig) -> Result<AppComponents, Box<dyn std:
     if jwt_expiration_minutes <= 0 {
         return Err("JWT_EXPIRATION_MINUTES must be positive".into());
     }
+    config::validate_jwt_secret(&jwt_secret)?;
 
     let refresh_token_lifetime = Duration::days(7);
     let pool = database::initialize(&database_url).await?;
