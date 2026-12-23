@@ -35,6 +35,7 @@ impl RedisRateLimiter {
             AuthRateLimitScope::Registration => "registration",
             AuthRateLimitScope::PasswordChange => "password-change",
             AuthRateLimitScope::InvitationAcceptance => "invitation-acceptance",
+            AuthRateLimitScope::InvitationCreation => "invitation-creation",
         };
         format!("rust-iam:rate-limit:{scope}:{client_ip}")
     }
