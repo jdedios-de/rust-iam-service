@@ -21,6 +21,8 @@ use app_state::AppState;
 use openapi::ApiDoc;
 use routes::{
     administration::{update_identity_status, update_membership_status},
+    identity::get_self_identity,
+    roles::list_tenant_roles,
     auth::{change_password, login, logout, refresh, register, verify_token},
     health::{live, ready},
 };
@@ -51,9 +53,10 @@ pub fn build_rocket(
                 change_password
             ],
         )
+        .mount("/api/v1/identities", rocket::routes![get_self_identity])
         .mount(
             "/api/v1/organizations",
-            rocket::routes![update_identity_status, update_membership_status],
+            rocket::routes![update_identity_status, update_membership_status, list_tenant_roles],
         )
         .mount(
             "/",
