@@ -42,12 +42,15 @@ impl AppConfig {
         let invitation_payload_encryption_key = optional_env("INVITATION_PAYLOAD_ENCRYPTION_KEY");
         let invitation_url_base = optional_env("INVITATION_URL_BASE");
         let brevo_smtp_host = optional_env("BREVO_SMTP_HOST");
-        let brevo_smtp_port = optional_env("BREVO_SMTP_PORT").map(|v| v.parse()).transpose()?;
+        let brevo_smtp_port = optional_env("BREVO_SMTP_PORT")
+            .map(|v| v.parse())
+            .transpose()?;
         let brevo_smtp_username = optional_env("BREVO_SMTP_USERNAME");
         let brevo_smtp_password = optional_env("BREVO_SMTP_PASSWORD");
         let brevo_sender_email = optional_env("BREVO_SENDER_EMAIL");
         let email_outbox_max_attempts = std::env::var("EMAIL_OUTBOX_MAX_ATTEMPTS")
-            .unwrap_or_else(|_| "8".to_owned()).parse::<i32>()?;
+            .unwrap_or_else(|_| "8".to_owned())
+            .parse::<i32>()?;
         if email_outbox_max_attempts < 1 {
             return Err("EMAIL_OUTBOX_MAX_ATTEMPTS must be at least 1".into());
         }
@@ -64,12 +67,17 @@ impl AppConfig {
         if brevo_smtp_port.is_some_and(|port| port != 465) {
             return Err("BREVO_SMTP_PORT must be 465 (implicit TLS)".into());
         }
-        if smtp_values[0] && (invitation_payload_encryption_key.is_none() || invitation_url_base.is_none()) {
+        if smtp_values[0]
+            && (invitation_payload_encryption_key.is_none() || invitation_url_base.is_none())
+        {
             return Err("Invitation encryption key and URL base are required when email delivery is enabled".into());
         }
         if let Some(url) = invitation_url_base.as_deref() {
             if !(url.starts_with("https://") || url.starts_with("http://localhost")) {
-                return Err("INVITATION_URL_BASE must use HTTPS (HTTP is allowed only for localhost)".into());
+                return Err(
+                    "INVITATION_URL_BASE must use HTTPS (HTTP is allowed only for localhost)"
+                        .into(),
+                );
             }
         }
 
@@ -93,5 +101,7 @@ impl AppConfig {
 }
 
 fn optional_env(name: &str) -> Option<String> {
-    std::env::var(name).ok().filter(|value| !value.trim().is_empty())
+    std::env::var(name)
+        .ok()
+        .filter(|value| !value.trim().is_empty())
 }
