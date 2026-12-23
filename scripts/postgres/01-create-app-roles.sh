@@ -23,6 +23,7 @@ WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'iam_operator') \gexec
 ALTER ROLE iam_operator WITH LOGIN PASSWORD :'operator_password';
 
 GRANT CONNECT ON DATABASE rust_iam TO iam_migrator, iam_runtime, iam_operator;
+REVOKE CREATE ON DATABASE rust_iam FROM PUBLIC;
 GRANT CREATE ON DATABASE rust_iam TO iam_migrator;
 REVOKE CREATE ON DATABASE rust_iam FROM iam_runtime, iam_operator;
 
