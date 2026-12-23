@@ -17,6 +17,7 @@ use crate::{
     domain::value_objects::{authorization::PermissionCode, identity_id::IdentityId},
     interfaces::http::{
         app_state::AppState, authorization::TenantAuthorization, observability::RequestTraceSpan,
+        rate_limiting::InvitationCreationRateLimit,
     },
 };
 
@@ -166,6 +167,7 @@ fn map_error(error: ManageInvitationError) -> (Status, Json<InvitationApiError>)
 )]
 pub async fn create_invitation(
     organization_id: String,
+    _rate_limit: InvitationCreationRateLimit,
     authorization: TenantAuthorization,
     state: &State<AppState>,
     trace: RequestTraceSpan,
