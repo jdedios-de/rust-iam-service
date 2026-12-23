@@ -93,6 +93,21 @@ impl RefreshTokenRepository for PostgresRefreshTokenRepository {
             outcome = tracing::field::Empty
         );
 
+        let mut tx = self
+            .pool
+            .begin()
+            .await
+            .map_err(|_| RefreshTokenRepositoryError::Persistence)?;
+        let identity_status: Option<String> =
+            sqlx::query_scalar("SELECT status FROM identities WHERE id = $1 FOR SHARE")
+                .bind(token.identity_id().as_uuid())
+                .fetch_optional(&mut *tx)
+                .await
+                .map_err(|_| RefreshTokenRepositoryError::Persistence)?;
+        if identity_status.as_deref() != Some("active") {
+            return Err(RefreshTokenRepositoryError::InvalidToken);
+        }
+
         let query_result = sqlx::query(
             r#"
             INSERT INTO refresh_tokens (
@@ -116,7 +131,7 @@ impl RefreshTokenRepository for PostgresRefreshTokenRepository {
         .bind(token.created_at())
         .bind(token.revoked_at())
         .bind(token.replaced_by_token_id())
-        .execute(&self.pool)
+        .execute(&mut *tx)
         .instrument(span.clone())
         .await;
 
@@ -130,10 +145,12 @@ impl RefreshTokenRepository for PostgresRefreshTokenRepository {
         );
 
         query_result.map_err(map_write_error)?;
+        tx.commit()
+            .await
+            .map_err(|_| RefreshTokenRepositoryError::Persistence)?;
 
         Ok(())
     }
-
     async fn rotate(
         &self,
         old_token_hash: &[u8],
@@ -144,6 +161,25 @@ impl RefreshTokenRepository for PostgresRefreshTokenRepository {
             .begin()
             .await
             .map_err(|_| RefreshTokenRepositoryError::Persistence)?;
+
+        // Lock the identity before the refresh-token row. Identity status changes
+        // take an exclusive lock on this row and revoke all existing sessions.
+        let identity_id: Option<uuid::Uuid> =
+            sqlx::query_scalar("SELECT identity_id FROM refresh_tokens WHERE token_hash = $1")
+                .bind(old_token_hash)
+                .fetch_optional(&mut *tx)
+                .await
+                .map_err(|_| RefreshTokenRepositoryError::Persistence)?;
+        let identity_id = identity_id.ok_or(RefreshTokenRepositoryError::NotFound)?;
+        let identity_status: Option<String> =
+            sqlx::query_scalar("SELECT status FROM identities WHERE id = $1 FOR SHARE")
+                .bind(identity_id)
+                .fetch_optional(&mut *tx)
+                .await
+                .map_err(|_| RefreshTokenRepositoryError::Persistence)?;
+        if identity_status.as_deref() != Some("active") {
+            return Err(RefreshTokenRepositoryError::InvalidToken);
+        }
 
         // Lock the old token. Concurrent rotations must wait here.
         let row = sqlx::query(
