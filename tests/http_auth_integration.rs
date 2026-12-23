@@ -1822,6 +1822,7 @@ async fn invitation_acceptance_waits_for_identity_status_change() {
                 rust_iam_service::domain::value_objects::identity_id::IdentityId::new(identity_id),
                 &acceptance_email,
                 token_hash,
+                1,
                 None,
             )
             .await
