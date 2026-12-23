@@ -23,8 +23,6 @@ impl PostgresTenantDirectoryRepository {
 fn map_identity(row: sqlx::postgres::PgRow) -> Result<TenantIdentitySummary, TenantDirectoryError> {
     Ok(TenantIdentitySummary {
         identity_id: IdentityId::new(row.try_get("identity_id").map_err(|_| TenantDirectoryError::Persistence)?),
-        user_id: row.try_get("user_id").map_err(|_| TenantDirectoryError::Persistence)?,
-        email: row.try_get("email").map_err(|_| TenantDirectoryError::Persistence)?,
         identity_status: row.try_get("identity_status").map_err(|_| TenantDirectoryError::Persistence)?,
         membership_status: row.try_get("membership_status").map_err(|_| TenantDirectoryError::Persistence)?,
         joined_at: row.try_get("joined_at").map_err(|_| TenantDirectoryError::Persistence)?,
@@ -38,7 +36,7 @@ impl TenantDirectoryRepository for PostgresTenantDirectoryRepository {
         organization_id: OrganizationId,
     ) -> Result<Vec<TenantIdentitySummary>, TenantDirectoryError> {
         let rows = sqlx::query(
-            r#"SELECT i.id AS identity_id, i.user_id, i.email,
+            r#"SELECT i.id AS identity_id,
                       i.status AS identity_status, io.status AS membership_status,
                       io.joined_at
                FROM identities i
@@ -79,7 +77,7 @@ impl TenantDirectoryRepository for PostgresTenantDirectoryRepository {
         organization_id: OrganizationId,
     ) -> Result<Vec<TenantMembershipSummary>, TenantDirectoryError> {
         let rows = sqlx::query(
-            r#"SELECT i.id AS identity_id, i.email, io.status, io.joined_at
+            r#"SELECT i.id AS identity_id, io.status, io.joined_at
                FROM identity_organizations io
                JOIN identities i ON i.id = io.identity_id
                WHERE io.organization_id = $1
@@ -93,7 +91,6 @@ impl TenantDirectoryRepository for PostgresTenantDirectoryRepository {
         rows.into_iter().map(|row| {
             Ok(TenantMembershipSummary {
                 identity_id: IdentityId::new(row.try_get("identity_id").map_err(|_| TenantDirectoryError::Persistence)?),
-                email: row.try_get("email").map_err(|_| TenantDirectoryError::Persistence)?,
                 status: row.try_get("status").map_err(|_| TenantDirectoryError::Persistence)?,
                 joined_at: row.try_get("joined_at").map_err(|_| TenantDirectoryError::Persistence)?,
             })
