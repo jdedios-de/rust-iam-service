@@ -14,7 +14,7 @@ Every invocation requires:
 
 The confirmation phrase is an intentional friction step, not a substitute for protecting database credentials. Run the command from a controlled host, use a short-lived database credential where possible, and retain the terminal/change-management record.
 
-The operator identifier and reason are written to the append-only security audit chain. The audit actor is null for offline break-glass operations because the operator is authenticated at the database boundary rather than as an IAM identity. Protect and audit the database credential separately.
+The operator identifier and reason are written to the append-only security audit chain, together with PostgreSQL `session_user` (the database login principal used by that connection). The audit actor is null for offline break-glass operations because there is no authenticated IAM actor. `IAM_BREAK_GLASS_OPERATOR` is an operator-supplied audit label, not independent proof of a human identity; corroborate it with the controlled workstation, database-login records, and change-management record. Prefer individually attributable, short-lived database credentials or a database bastion with session auditing. Protect and audit the database credential separately.
 
 ## One-time initial bootstrap
 
