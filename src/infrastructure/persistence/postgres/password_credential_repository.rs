@@ -181,6 +181,18 @@ impl PasswordCredentialRepository for PostgresPasswordCredentialRepository {
             return Err(PasswordCredentialRepositoryError::NotFound);
         }
 
+        let version_update = sqlx::query(
+            "UPDATE identities SET auth_version = auth_version + 1, updated_at = NOW() WHERE id = $1",
+        )
+        .bind(credential.identity_id().as_uuid())
+        .execute(&mut *tx)
+        .await
+        .map_err(|_| PasswordCredentialRepositoryError::Persistence)?;
+
+        if version_update.rows_affected() != 1 {
+            return Err(PasswordCredentialRepositoryError::NotFound);
+        }
+
         sqlx::query(
             r#"
             UPDATE refresh_tokens
