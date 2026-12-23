@@ -84,3 +84,14 @@ Self-profile PATCH is also not exposed yet. The allowed profile fields and email
 Protected routes are included in the generated OpenAPI document with bearer authentication and request/response schemas. The HTTP integration suite covers protected-route authentication and tenant context, denial without tenant membership, self-identity behavior, tenant-scoped directory reads, role-catalogue permission checks, invitation create/list/revoke, and authenticated invitation acceptance including unknown-token rejection.
 
 This list describes the current tested scenarios; it should not be read as a claim that every possible failure mode or every security abuse case is already covered. The broader security review and additional end-to-end/abuse-case testing remain follow-up work.
+
+
+## Access-token invalidation
+
+Access JWTs contain an identity `auth_version`. Every authenticated HTTP guard compares that claim with the current value in PostgreSQL; tenant authorization also checks the version as part of its authorization query. A stale token is rejected even if its signature and expiry are otherwise valid.
+
+Password changes and every identity status transition (lock, disable, and reactivation) increment `auth_version` in the same transaction that revokes refresh sessions. Reactivation therefore does not revive tokens issued before the lock. Invitation acceptance re-checks the expected version while holding the identity row lock.
+
+Login session persistence also checks that the identity version has not changed since password verification. This prevents a login that verified an old password before a concurrent password change from creating a usable refresh session afterward.
+
+Deploying this change invalidates access JWTs issued by earlier versions that do not contain `auth_version`; clients must authenticate again. Refresh tokens are also revoked by password and identity-status transitions.
