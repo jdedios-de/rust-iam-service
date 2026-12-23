@@ -1724,12 +1724,11 @@ async fn password_change_rolls_back_when_refresh_token_revocation_fails() {
             .expect("password credential remains available");
     assert_eq!(stored_hash, original_hash);
 
-    let auth_version: i64 =
-        sqlx::query_scalar("SELECT auth_version FROM identities WHERE id = $1")
-            .bind(authenticated_identity_id)
-            .fetch_one(&database)
-            .await
-            .expect("identity authentication version remains queryable");
+    let auth_version: i64 = sqlx::query_scalar("SELECT auth_version FROM identities WHERE id = $1")
+        .bind(authenticated_identity_id)
+        .fetch_one(&database)
+        .await
+        .expect("identity authentication version remains queryable");
     assert_eq!(
         auth_version, 1,
         "failed password changes must roll back authentication-version increments"
@@ -2175,7 +2174,6 @@ async fn password_change_rejects_access_token_for_locked_identity() {
     database.close().await;
 }
 
-
 #[tokio::test]
 async fn password_change_invalidates_existing_access_tokens() {
     let (state, database) = build_test_app_state().await;
@@ -2245,12 +2243,11 @@ async fn password_change_invalidates_existing_access_tokens() {
         .await;
     assert_eq!(change.status(), Status::NoContent);
 
-    let auth_version: i64 =
-        sqlx::query_scalar("SELECT auth_version FROM identities WHERE id = $1")
-            .bind(identity_id)
-            .fetch_one(&database)
-            .await
-            .expect("identity authentication version");
+    let auth_version: i64 = sqlx::query_scalar("SELECT auth_version FROM identities WHERE id = $1")
+        .bind(identity_id)
+        .fetch_one(&database)
+        .await
+        .expect("identity authentication version");
     assert_eq!(auth_version, 2, "password change increments auth version");
 
     let verification = client
@@ -2278,7 +2275,10 @@ async fn password_change_invalidates_existing_access_tokens() {
             "Authorization",
             format!("Bearer {access_token}"),
         ))
-        .header(Header::new("X-Organization-ID", organization_id.to_string()))
+        .header(Header::new(
+            "X-Organization-ID",
+            organization_id.to_string(),
+        ))
         .dispatch()
         .await;
     assert_eq!(
@@ -2289,7 +2289,6 @@ async fn password_change_invalidates_existing_access_tokens() {
 
     database.close().await;
 }
-
 
 #[tokio::test]
 async fn identity_reactivation_does_not_revive_old_access_tokens() {
@@ -2318,9 +2317,7 @@ async fn identity_reactivation_does_not_revive_old_access_tokens() {
             .post("/api/v1/auth/register")
             .remote(TEST_REMOTE)
             .header(ContentType::JSON)
-            .body(
-                json!({"user_id": user_id, "email": email, "password": password}).to_string(),
-            )
+            .body(json!({"user_id": user_id, "email": email, "password": password}).to_string())
             .dispatch()
             .await;
         assert_eq!(registration.status(), Status::Ok);
@@ -2386,13 +2383,15 @@ async fn identity_reactivation_does_not_revive_old_access_tokens() {
             .expect("change target identity status");
     }
 
-    let auth_version: i64 =
-        sqlx::query_scalar("SELECT auth_version FROM identities WHERE id = $1")
-            .bind(target_id)
-            .fetch_one(&database)
-            .await
-            .expect("identity authentication version");
-    assert_eq!(auth_version, 3, "lock and reactivation each increment version");
+    let auth_version: i64 = sqlx::query_scalar("SELECT auth_version FROM identities WHERE id = $1")
+        .bind(target_id)
+        .fetch_one(&database)
+        .await
+        .expect("identity authentication version");
+    assert_eq!(
+        auth_version, 3,
+        "lock and reactivation each increment version"
+    );
 
     let verification = client
         .get("/api/v1/auth/verify")

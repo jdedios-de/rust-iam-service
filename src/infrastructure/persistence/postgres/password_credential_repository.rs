@@ -164,13 +164,12 @@ impl PasswordCredentialRepository for PostgresPasswordCredentialRepository {
             .await
             .map_err(|_| PasswordCredentialRepositoryError::Persistence)?;
 
-        let identity_state: Option<(String, i64)> = sqlx::query_as(
-            "SELECT status, auth_version FROM identities WHERE id = $1 FOR UPDATE",
-        )
-        .bind(credential.identity_id().as_uuid())
-        .fetch_optional(&mut *tx)
-        .await
-        .map_err(|_| PasswordCredentialRepositoryError::Persistence)?;
+        let identity_state: Option<(String, i64)> =
+            sqlx::query_as("SELECT status, auth_version FROM identities WHERE id = $1 FOR UPDATE")
+                .bind(credential.identity_id().as_uuid())
+                .fetch_optional(&mut *tx)
+                .await
+                .map_err(|_| PasswordCredentialRepositoryError::Persistence)?;
         match identity_state {
             Some((status, auth_version))
                 if status == "active" && auth_version == expected_auth_version => {}

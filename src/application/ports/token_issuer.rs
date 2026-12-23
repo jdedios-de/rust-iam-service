@@ -8,5 +8,10 @@ pub enum TokenIssuerError {
 }
 
 pub trait TokenIssuer: Send + Sync {
-    fn issue(&self, identity_id: Uuid, user_id: Uuid, auth_version: i64) -> Result<String, TokenIssuerError>;
+    fn issue(
+        &self,
+        identity_id: Uuid,
+        user_id: Uuid,
+        auth_version: i64,
+    ) -> Result<String, TokenIssuerError>;
 }

@@ -105,7 +105,10 @@ impl<'r> FromRequest<'r> for AuthenticatedIdentity {
                     && identity.user_id().as_uuid() == verified.user_id
                     && identity.auth_version() == verified.auth_version =>
             {
-                Outcome::Success(Self { identity_id, auth_version: verified.auth_version })
+                Outcome::Success(Self {
+                    identity_id,
+                    auth_version: verified.auth_version,
+                })
             }
             Ok(Some(_)) | Ok(None) => Outcome::Error((Status::Unauthorized, ())),
             Err(_) => Outcome::Error((Status::ServiceUnavailable, ())),

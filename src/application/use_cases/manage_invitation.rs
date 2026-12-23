@@ -170,7 +170,13 @@ where
         }
         let token_hash = self.token_generator.hash(raw_token);
         self.repository
-            .accept(identity_id, email.as_str(), token_hash, expected_auth_version, request_id)
+            .accept(
+                identity_id,
+                email.as_str(),
+                token_hash,
+                expected_auth_version,
+                request_id,
+            )
             .await
             .map_err(map_repository_error)
     }

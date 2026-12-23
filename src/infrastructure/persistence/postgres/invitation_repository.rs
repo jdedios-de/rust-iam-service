@@ -267,12 +267,13 @@ impl InvitationRepository for PostgresInvitationRepository {
             .begin()
             .await
             .map_err(|_| InvitationRepositoryError::Persistence)?;
-        let identity: Option<(String, String, i64)> =
-            sqlx::query_as("SELECT status, email, auth_version FROM identities WHERE id = $1 FOR SHARE")
-                .bind(identity_id.as_uuid())
-                .fetch_optional(&mut *tx)
-                .await
-                .map_err(|_| InvitationRepositoryError::Persistence)?;
+        let identity: Option<(String, String, i64)> = sqlx::query_as(
+            "SELECT status, email, auth_version FROM identities WHERE id = $1 FOR SHARE",
+        )
+        .bind(identity_id.as_uuid())
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(|_| InvitationRepositoryError::Persistence)?;
         let (identity_status, identity_email, current_auth_version) =
             identity.ok_or(InvitationRepositoryError::NotFoundOrInvalid)?;
         if current_auth_version != expected_auth_version

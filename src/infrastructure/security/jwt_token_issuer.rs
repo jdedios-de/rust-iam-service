@@ -32,7 +32,12 @@ impl JwtTokenIssuer {
 }
 
 impl TokenIssuer for JwtTokenIssuer {
-    fn issue(&self, identity_id: Uuid, user_id: Uuid, auth_version: i64) -> Result<String, TokenIssuerError> {
+    fn issue(
+        &self,
+        identity_id: Uuid,
+        user_id: Uuid,
+        auth_version: i64,
+    ) -> Result<String, TokenIssuerError> {
         let now = Utc::now();
         let expiration = now + Duration::minutes(self.expiration_minutes);
 
