@@ -1006,8 +1006,7 @@ async fn protected_administration_routes_deny_identity_without_tenant_membership
 async fn self_identity_route_returns_only_the_authenticated_identity() {
     let (state, database) = build_test_app_state().await;
     let rate_limiter: Arc<dyn AuthRateLimiter> = Arc::new(AllowAllRateLimiter);
-    let client_ip_config =
-        build_client_ip_config(&[]).expect("valid test client IP configuration");
+    let client_ip_config = build_client_ip_config(&[]).expect("valid test client IP configuration");
     let client = Client::tracked(build_rocket(
         state,
         rate_limiter,
@@ -1539,12 +1538,11 @@ async fn tenant_admin_cannot_suspend_themselves_or_another_admin_membership() {
         .dispatch()
         .await;
     assert_eq!(target_registration.status(), Status::Ok);
-    let target_identity_id: Uuid =
-        sqlx::query_scalar("SELECT id FROM identities WHERE email = $1")
-    .bind(&target_email)
-    .fetch_one(&database)
-    .await
-    .expect("target identity exists");
+    let target_identity_id: Uuid = sqlx::query_scalar("SELECT id FROM identities WHERE email = $1")
+        .bind(&target_email)
+        .fetch_one(&database)
+        .await
+        .expect("target identity exists");
 
     let organization_id: Uuid =
         sqlx::query_scalar("SELECT id FROM organizations WHERE code = 'default'")
@@ -1634,9 +1632,7 @@ async fn password_change_rolls_back_when_refresh_token_revocation_fails() {
         .post("/api/v1/auth/register")
         .remote(TEST_REMOTE)
         .header(ContentType::JSON)
-        .body(
-            json!({"user_id": identity_id, "email": email, "password": password}).to_string(),
-        )
+        .body(json!({"user_id": identity_id, "email": email, "password": password}).to_string())
         .dispatch()
         .await;
     assert_eq!(registration.status(), Status::Ok);
@@ -1655,13 +1651,12 @@ async fn password_change_rolls_back_when_refresh_token_revocation_fails() {
     let authenticated_identity_id =
         Uuid::parse_str(login_body["identity_id"].as_str().unwrap()).unwrap();
 
-    let original_hash: String = sqlx::query_scalar(
-        "SELECT password_hash FROM password_credentials WHERE identity_id = $1",
-    )
-    .bind(authenticated_identity_id)
-    .fetch_one(&database)
-    .await
-    .expect("password credential exists");
+    let original_hash: String =
+        sqlx::query_scalar("SELECT password_hash FROM password_credentials WHERE identity_id = $1")
+            .bind(authenticated_identity_id)
+            .fetch_one(&database)
+            .await
+            .expect("password credential exists");
 
     sqlx::query(
         r#"
