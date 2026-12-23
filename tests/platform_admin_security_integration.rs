@@ -218,8 +218,8 @@ async fn platform_admin_break_glass_boundaries_are_enforced() {
                'platform_administrator.break_glass_granted',
                'platform_administrator.break_glass_revoked'
            )
-             AND details ->> 'operator' = 'task-10-test'
-             AND details ->> 'database_principal' = $1"#,
+             AND details ->> 'operator' = $1
+             AND details ->> 'database_principal' = $2"#,
     )
     .bind(&operator)
     .bind(database_principal)
