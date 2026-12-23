@@ -6,7 +6,7 @@ The application uses separate PostgreSQL credentials for schema migrations, norm
 
 | Role | Purpose | Intended access |
 |---|---|---|
-| `iam_bootstrap` | PostgreSQL container/bootstrap administrator | Superuser; used only for database administration and initial role provisioning |
+| `iam_user` | PostgreSQL container/bootstrap administrator | Superuser; used only for database administration and initial role provisioning |
 | `iam_migrator` | One-shot schema migration runner | Creates and owns schema objects; not used by the API |
 | `iam_runtime` | Long-running IAM HTTP API and outbox worker | Limited DML on identity, credential, session, membership, invitation, and outbox tables; read-only authorization catalogue and platform-admin lookup; audit writes only through the append function |
 | `iam_operator` | Offline break-glass binary | Narrow table/column privileges for platform-admin bootstrap/grant/revocation and failed-outbox retry; audit writes only through the append function |
