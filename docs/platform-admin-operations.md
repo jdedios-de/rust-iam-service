@@ -1,7 +1,7 @@
 # Platform administrator and outbox operations
 
 **Implementation status:** Task 8 complete.  
-**Execution model:** Offline/operator-controlled binary; these operations are not exposed over HTTP.
+**Execution model:** Offline/operator-controlled binary; these operations are not exposed over HTTP. The binary requires the dedicated `IAM_BREAK_GLASS_DATABASE_URL` credential, not the API runtime database URL. See [Database Operations](database-operations.md) for role provisioning and least-privilege grants.
 
 The platform_admin_operations binary performs exceptional platform-administrator operations and audited manual retry of failed invitation email. It requires direct access to the IAM PostgreSQL database and explicit operator confirmation.
 
