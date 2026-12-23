@@ -2,7 +2,8 @@ use std::sync::OnceLock;
 use std::time::Instant;
 
 use prometheus::{
-    Encoder, HistogramOpts, HistogramVec, IntCounterVec, Opts, Registry, TextEncoder,
+    Encoder, HistogramOpts, HistogramVec, IntCounterVec, IntGauge, IntGaugeVec, Opts, Registry,
+    TextEncoder,
 };
 use rocket::{
     Data, Request, Response,
@@ -18,6 +19,9 @@ struct AppMetrics {
     auth_successes: IntCounterVec,
     auth_failures: IntCounterVec,
     auth_operations: IntCounterVec,
+    email_outbox_states: IntGaugeVec,
+    email_outbox_oldest_pending_age: IntGauge,
+    email_outbox_deliveries: IntCounterVec,
 }
 
 static METRICS: OnceLock<AppMetrics> = OnceLock::new();
@@ -69,8 +73,36 @@ fn metrics() -> &'static AppMetrics {
         )
         .expect("valid authentication operation counter");
 
+        let email_outbox_states = IntGaugeVec::new(
+            Opts::new(
+                "iam_email_outbox_messages",
+                "Current email outbox messages by lifecycle state.",
+            ),
+            &["state"],
+        )
+        .expect("valid email outbox state gauge");
+        let email_outbox_oldest_pending_age = IntGauge::new(
+            "iam_email_outbox_oldest_pending_age_seconds",
+            "Age of the oldest pending email outbox message in seconds.",
+        )
+        .expect("valid email outbox pending age gauge");
+        let email_outbox_deliveries = IntCounterVec::new(
+            Opts::new(
+                "iam_email_outbox_delivery_operations_total",
+                "Email outbox delivery outcomes.",
+            ),
+            &["outcome"],
+        )
+        .expect("valid email outbox delivery counter");
+
         // Initialize known series so zero-valued counters are visible in /metrics.
         auth_successes.with_label_values(&["rust-iam-service"]);
+        for state in ["pending", "processing", "sent", "failed"] {
+            email_outbox_states.with_label_values(&[state]);
+        }
+        for outcome in ["success", "transient_failure", "permanent_failure"] {
+            email_outbox_deliveries.with_label_values(&[outcome]);
+        }
         auth_failures.with_label_values(&["rust-iam-service"]);
         for outcome in ["success", "invalid_credentials", "unavailable"] {
             auth_operations.with_label_values(&["rust-iam-service", "login", outcome]);
@@ -111,6 +143,15 @@ fn metrics() -> &'static AppMetrics {
         registry
             .register(Box::new(auth_operations.clone()))
             .expect("register authentication operation counter");
+        registry
+            .register(Box::new(email_outbox_states.clone()))
+            .expect("register email outbox state gauge");
+        registry
+            .register(Box::new(email_outbox_oldest_pending_age.clone()))
+            .expect("register email outbox pending age gauge");
+        registry
+            .register(Box::new(email_outbox_deliveries.clone()))
+            .expect("register email outbox delivery counter");
 
         AppMetrics {
             registry,
@@ -119,6 +160,9 @@ fn metrics() -> &'static AppMetrics {
             auth_successes,
             auth_failures,
             auth_operations,
+            email_outbox_states,
+            email_outbox_oldest_pending_age,
+            email_outbox_deliveries,
         }
     })
 }
@@ -141,6 +185,42 @@ pub fn record_authentication_operation(operation: &'static str, outcome: &'stati
     metrics()
         .auth_operations
         .with_label_values(&["rust-iam-service", operation, outcome])
+        .inc();
+}
+
+pub fn set_email_outbox_snapshot(
+    pending: i64,
+    processing: i64,
+    sent: i64,
+    failed: i64,
+    oldest_pending_age_seconds: i64,
+) {
+    let metrics = metrics();
+    metrics
+        .email_outbox_states
+        .with_label_values(&["pending"])
+        .set(pending);
+    metrics
+        .email_outbox_states
+        .with_label_values(&["processing"])
+        .set(processing);
+    metrics
+        .email_outbox_states
+        .with_label_values(&["sent"])
+        .set(sent);
+    metrics
+        .email_outbox_states
+        .with_label_values(&["failed"])
+        .set(failed);
+    metrics
+        .email_outbox_oldest_pending_age
+        .set(oldest_pending_age_seconds.max(0));
+}
+
+pub fn record_email_outbox_delivery(outcome: &'static str) {
+    metrics()
+        .email_outbox_deliveries
+        .with_label_values(&[outcome])
         .inc();
 }
 

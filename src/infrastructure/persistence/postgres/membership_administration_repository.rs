@@ -326,8 +326,7 @@ impl MembershipAdministrationRepository for PostgresMembershipAdministrationRepo
         .fetch_one(&mut *tx)
         .await
         .map_err(|_| MembershipAdministrationError::Persistence)?;
-        let platform_actor = actor_is_platform_admin(&mut tx, change.actor_id.as_uuid()).await?;
-        if target_is_platform_admin && !platform_actor {
+        if target_is_platform_admin {
             return Err(MembershipAdministrationError::Forbidden);
         }
 
