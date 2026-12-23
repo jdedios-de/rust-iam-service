@@ -4,6 +4,7 @@ use crate::application::ports::{
     authorization_repository::AuthorizationRepository,
     identity_repository::IdentityRepository,
     role_repository::RoleRepository,
+    tenant_directory_repository::TenantDirectoryRepository,
 };
 
 use crate::application::use_cases::{
@@ -68,6 +69,7 @@ pub struct AppState {
     pub authorization_repository: Arc<dyn AuthorizationRepository>,
     pub identity_repository: Arc<dyn IdentityRepository>,
     pub role_repository: Arc<dyn RoleRepository>,
+    pub tenant_directory_repository: Arc<dyn TenantDirectoryRepository>,
     pub register_identity: Arc<RegistrationUseCase>,
     pub authenticate_identity: Arc<AuthenticationUseCase>,
     pub refresh_identity: Arc<RefreshUseCase>,
