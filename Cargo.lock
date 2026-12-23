@@ -1157,7 +1157,6 @@ dependencies = [
  "js-sys",
  "pem",
  "ring",
- "rustls",
  "serde",
  "serde_json",
  "simple_asn1",
@@ -2091,8 +2090,8 @@ name = "rust-iam-service"
 version = "0.1.0"
 dependencies = [
  "argon2",
- "base64",
  "async-trait",
+ "base64",
  "chrono",
  "dotenvy",
  "jsonwebtoken",
@@ -2104,6 +2103,7 @@ dependencies = [
  "redis",
  "ring",
  "rocket",
+ "rustls",
  "rocket-client-addr",
  "serde",
  "serde_json",
