@@ -281,14 +281,21 @@ REVOKE ALL ON FUNCTION accept_invitation_membership(UUID, BIGINT, UUID, BYTEA, T
 DO $runtime_grants$
 BEGIN
     IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'iam_runtime') THEN
-        EXECUTE 'GRANT SELECT, INSERT, UPDATE ON identities TO iam_runtime';
-        EXECUTE 'GRANT SELECT, INSERT, UPDATE ON password_credentials TO iam_runtime';
-        EXECUTE 'GRANT SELECT, INSERT, UPDATE ON refresh_tokens TO iam_runtime';
+        EXECUTE 'GRANT SELECT, INSERT ON identities TO iam_runtime';
+        EXECUTE 'GRANT UPDATE (email, status, auth_version, updated_at) ON identities TO iam_runtime';
+        EXECUTE 'GRANT SELECT, INSERT ON password_credentials TO iam_runtime';
+        EXECUTE 'GRANT UPDATE (password_hash, updated_at) ON password_credentials TO iam_runtime';
+        EXECUTE 'GRANT SELECT, INSERT ON refresh_tokens TO iam_runtime';
+        EXECUTE 'GRANT UPDATE (revoked_at, replaced_by_token_id) ON refresh_tokens TO iam_runtime';
         EXECUTE 'GRANT SELECT ON organizations, roles, permissions, role_permissions, platform_administrators TO iam_runtime';
         EXECUTE 'GRANT SELECT, UPDATE (status, updated_at, suspended_at, deactivated_at) ON identity_organizations TO iam_runtime';
         EXECUTE 'GRANT SELECT ON identity_roles TO iam_runtime';
-        EXECUTE 'GRANT SELECT, INSERT, UPDATE ON invitations TO iam_runtime';
-        EXECUTE 'GRANT SELECT, INSERT, UPDATE, DELETE ON email_outbox TO iam_runtime';
+        EXECUTE 'GRANT SELECT ON invitations TO iam_runtime';
+        EXECUTE 'GRANT INSERT (id, organization_id, email, token_hash, created_by, expires_at) ON invitations TO iam_runtime';
+        EXECUTE 'GRANT UPDATE (status, revoked_by, revoked_at) ON invitations TO iam_runtime';
+        EXECUTE 'GRANT SELECT, DELETE ON email_outbox TO iam_runtime';
+        EXECUTE 'GRANT INSERT (invitation_id, message_type, encrypted_payload) ON email_outbox TO iam_runtime';
+        EXECUTE 'GRANT UPDATE (status, attempt_count, next_attempt_at, locked_until, encrypted_payload, payload_erased_at, sent_at, last_error_code, updated_at) ON email_outbox TO iam_runtime';
 
         -- Audit writes must pass through the SECURITY DEFINER append function;
         -- the API role must never mutate audit rows directly.
