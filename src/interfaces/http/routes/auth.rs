@@ -714,6 +714,7 @@ pub async fn change_password(
             identity_id,
             current_password: request.current_password.clone(),
             new_password: request.new_password.clone(),
+            expected_auth_version: verified.auth_version,
         };
         match state.change_password.execute(command).await {
             Ok(()) => {
@@ -759,6 +760,23 @@ pub async fn change_password(
                     Status::BadRequest,
                     Json(ApiError {
                         error: "New password must contain at least 12 characters".to_string(),
+                    }),
+                ))
+            }
+            Err(ChangePasswordError::IdentityChanged) => {
+                record_auth_audit_event(
+                    state,
+                    "identity.password.change_failed",
+                    Some(identity_id),
+                    Some(identity_id),
+                    &request_id,
+                    serde_json::json!({"reason": "invalid_access_token"}),
+                )
+                .await;
+                Err((
+                    Status::Unauthorized,
+                    Json(ApiError {
+                        error: "Invalid or expired access token".to_string(),
                     }),
                 ))
             }
