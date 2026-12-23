@@ -150,7 +150,7 @@ pub async fn build_app(_config: AppConfig) -> Result<AppComponents, Box<dyn std:
             cipher,
             _config.email_outbox_max_attempts,
         );
-        tokio::spawn(worker.run());
+        drop(tokio::spawn(worker.run()));
         tracing::info!("invitation email outbox worker started");
     } else {
         tracing::warn!("invitation email delivery is disabled; Brevo SMTP is not fully configured");
