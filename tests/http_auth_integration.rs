@@ -1670,10 +1670,7 @@ async fn password_change_rolls_back_when_refresh_token_revocation_fails() {
         CREATE OR REPLACE FUNCTION test_fail_refresh_token_revocation()
         RETURNS trigger AS $$
         BEGIN
-            IF NEW.revoked_at IS DISTINCT FROM OLD.revoked_at THEN
-                RAISE EXCEPTION 'injected refresh-token revocation failure';
-            END IF;
-            RETURN NEW;
+            RAISE EXCEPTION 'injected refresh-token revocation failure';
         END;
         $$ LANGUAGE plpgsql
         "#,
@@ -1681,14 +1678,18 @@ async fn password_change_rolls_back_when_refresh_token_revocation_fails() {
     .execute(&database)
     .await
     .expect("create failure-injection function");
-    sqlx::query(
+    let create_trigger = format!(
         r#"CREATE TRIGGER test_fail_refresh_token_revocation
            BEFORE UPDATE ON refresh_tokens
-           FOR EACH ROW EXECUTE FUNCTION test_fail_refresh_token_revocation()"#,
-    )
-    .execute(&database)
-    .await
-    .expect("create failure-injection trigger");
+           FOR EACH ROW
+           WHEN (OLD.identity_id = '{authenticated_identity_id}'::uuid
+                 AND NEW.revoked_at IS DISTINCT FROM OLD.revoked_at)
+           EXECUTE FUNCTION test_fail_refresh_token_revocation()"#
+    );
+    sqlx::query(&create_trigger)
+        .execute(&database)
+        .await
+        .expect("create failure-injection trigger");
 
     let result = change_password
         .execute(ChangePasswordCommand {
