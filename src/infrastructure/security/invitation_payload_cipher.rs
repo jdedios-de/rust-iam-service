@@ -111,3 +111,22 @@ mod tests {
         assert!(matches!(InvitationPayloadCipher::from_hex_key("not-a-key"), Err(PayloadCipherError::InvalidKey)));
     }
 }
+
+#[async_trait::async_trait]
+impl crate::application::ports::payload_encryptor::PayloadEncryptor for InvitationPayloadCipher {
+    async fn encrypt(
+        &self,
+        plaintext: &[u8],
+    ) -> Result<Vec<u8>, crate::application::ports::payload_encryptor::PayloadEncryptionError> {
+        InvitationPayloadCipher::encrypt(self, plaintext)
+            .map_err(|_| crate::application::ports::payload_encryptor::PayloadEncryptionError)
+    }
+
+    async fn decrypt(
+        &self,
+        ciphertext: &[u8],
+    ) -> Result<Vec<u8>, crate::application::ports::payload_encryptor::PayloadEncryptionError> {
+        InvitationPayloadCipher::decrypt(self, ciphertext)
+            .map_err(|_| crate::application::ports::payload_encryptor::PayloadEncryptionError)
+    }
+}
