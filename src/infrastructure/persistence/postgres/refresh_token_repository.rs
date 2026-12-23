@@ -177,10 +177,18 @@ impl RefreshTokenRepository for PostgresRefreshTokenRepository {
 
         sqlx::query(
             r#"
-            INSERT INTO refresh_tokens
-                (id, identity_id, token_hash, family_id, expires_at, created_at)
-            VALUES ($1, $2, $3, $4, $5, $6)
-            "#,
+            INSERT INTO refresh_tokens (
+                id,
+                identity_id,
+                token_hash,
+                family_id,
+                expires_at,
+                created_at,
+                revoked_at,
+                replaced_by_token_id
+            )
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+            "#
         )
         .bind(token.id())
         .bind(token.identity_id().as_uuid())
@@ -188,6 +196,8 @@ impl RefreshTokenRepository for PostgresRefreshTokenRepository {
         .bind(token.family_id())
         .bind(token.expires_at())
         .bind(token.created_at())
+        .bind(token.revoked_at())
+        .bind(token.replaced_by_token_id())
         .execute(&mut *tx)
         .await
         .map_err(|_| RefreshTokenRepositoryError::Persistence)?;
