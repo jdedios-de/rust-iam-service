@@ -51,15 +51,16 @@ impl RegistrationTransaction for PostgresRegistrationTransaction {
         let insert_identity = sqlx::query(
             r#"
             INSERT INTO identities (
-                id, user_id, email, status, created_at, updated_at
+                id, user_id, email, status, auth_version, created_at, updated_at
             )
-            VALUES ($1, $2, $3, $4, $5, $6)
+            VALUES ($1, $2, $3, $4, $5, $6, $7)
             "#,
         )
         .bind(identity.id().as_uuid())
         .bind(identity.user_id().as_uuid())
         .bind(identity.email().as_str())
         .bind(status_to_string(identity.status()))
+        .bind(identity.auth_version())
         .bind(identity.created_at())
         .bind(identity.updated_at())
         .execute(&mut *tx)
