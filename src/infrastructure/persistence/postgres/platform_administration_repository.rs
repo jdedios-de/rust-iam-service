@@ -291,7 +291,7 @@ impl PlatformAdministrationRepository for PostgresPlatformAdministrationReposito
                WHERE o.id = $1 AND o.status = 'failed'
                  AND o.encrypted_payload IS NOT NULL
                  AND i.status = 'pending' AND i.expires_at > NOW()
-               FOR UPDATE OF o FOR SHARE OF i"#,
+               FOR UPDATE OF o"#,
         )
         .bind(outbox_id)
         .fetch_optional(&mut *tx)
