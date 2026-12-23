@@ -80,10 +80,12 @@ where
             .map_err(map_generation_error)?;
         let invitation_id = uuid::Uuid::new_v4();
         let expires_at = Utc::now() + Duration::days(7);
-        let separator = if self.invitation_url_base.contains('?') {
+        // Keep the bearer token in the URL fragment: browsers do not send
+        // fragments in HTTP requests, avoiding proxy and server access logs.
+        let separator = if self.invitation_url_base.contains('#') {
             "&"
         } else {
-            "?"
+            "#"
         };
         let link = format!(
             "{}{}token={}",
