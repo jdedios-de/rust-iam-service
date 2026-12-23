@@ -19,7 +19,7 @@ This document distinguishes implemented controls from residual risks. A green CI
 
 ## 2. Residual findings
 
-### HIGH — Runtime database credentials have migration-level privileges
+### HIGH — Database privilege separation requires deployment validation
 
 The original startup path used the API pool to run migrations with the Compose PostgreSQL bootstrap superuser. PR #46 now adds a dedicated `iam_migrate` binary and one-shot Compose migration service, removes migration execution from API startup, provisions separate `iam_migrator`, `iam_runtime`, and `iam_operator` roles, and grants the runtime/operator roles narrowly scoped table and column privileges. The API receives only `DATABASE_URL` for `iam_runtime`; migration and break-glass URLs are not passed into the API container. Registration, membership reactivation, and invitation acceptance now use narrow `SECURITY DEFINER` functions that validate the applicable actor or invitation and assign USER only; the runtime role cannot directly insert membership or role-assignment rows or update role assignments.
 

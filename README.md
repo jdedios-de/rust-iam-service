@@ -23,6 +23,7 @@ This is an actively developed project, not a claim of production certification. 
 - Logout and password changes with refresh-token revocation.
 - Any identity status transition revokes all refresh sessions transactionally.
 - Redis-backed login, registration, and password-change rate limiting (five requests per minute per client IP by default).
+- Invitation creation limits of 10 per authenticated actor per hour and 100 per organization per hour, plus a transactionally enforced cap of 500 active pending invitations per organization.
 
 ### Tenant-aware authorization
 - Organization-scoped memberships, roles, and permissions.
@@ -275,8 +276,8 @@ The application runtime container is configured to run as the dedicated non-root
 
 These controls reduce the impact of an application compromise; they do not replace least-privilege database credentials, production secret management, network policy, host hardening, or an external security assessment.
 
-The current Compose PostgreSQL bootstrap account is also used by the application connection and is created by the official PostgreSQL image as a database superuser. This is acceptable only as a local-development convenience and is **not an acceptable production database privilege model**. Production must use a separate migration/owner identity and a restricted runtime identity. The application currently runs migrations at startup using its configured database connection, so separating those credentials requires an explicit migration-runner/runtime-pool design before production deployment.
+Compose uses a bootstrap administrator only to provision the database roles. Schema ownership and migrations are handled by the one-shot migration service using `iam_migrator`; the API connects as the restricted `iam_runtime` role; and the offline platform-administration tool uses `iam_operator`. The API no longer runs migrations at startup. Existing PostgreSQL volumes require the documented application-object ownership transfer procedure; rehearse that upgrade against a copy before production use. See [Database Operations](docs/database-operations.md).
 
 Access JWTs carry an identity `auth_version` checked against PostgreSQL on every authenticated route. Password changes and identity lock, disable, or reactivation increment the version in the same transaction as refresh-token revocation, so previously issued access tokens cannot be reused after those changes. Login session persistence also checks the version to prevent a stale-password login race. The rollout invalidates pre-version access JWTs; clients must authenticate again.
 
-The outbox uses at-least-once delivery. A provider acceptance followed by a process crash can cause duplicate email delivery, and revocation can race with a message already claimed by a worker. Invitation acceptance still independently checks token, expiry, status, and mailbox identity, so sending a stale email does not restore invitation validity. Do not treat SMTP delivery as exactly once.
+The outbox uses at-least-once delivery with unique claim tokens, 30-second lease renewal, and bounded SMTP DNS/connect/read/write operations. Completion and retry updates are fenced by the current claim token, and invitation validity is checked again immediately before sending. A provider acceptance followed by a database/process failure can still cause duplicate email delivery; revocation can still race after the final check. Invitation acceptance independently checks token, expiry, status, and mailbox identity, so a stale email cannot restore invitation validity. Do not treat SMTP delivery as exactly once.

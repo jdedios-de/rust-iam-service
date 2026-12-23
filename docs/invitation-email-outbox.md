@@ -1,6 +1,6 @@
 # Invitation email delivery and transactional outbox
 
-**Implementation status:** Task 7 complete; Task 8 adds operational retry and retention controls.  
+**Implementation status:** Invitation lifecycle and operational retry/retention are implemented; Task 10 adds actor/organization abuse limits, a pending-invitation quota, and fenced/renewed outbox leases.  
 **Related documents:** [Authorization and RBAC](authorization-rbac-design.md), [Platform administrator operations](platform-admin-operations.md), [Protected API v1](protected-api-v1.md).
 
 The application defines a provider-independent email-delivery port. Infrastructure currently implements it with a Brevo SMTP adapter and an encrypted PostgreSQL outbox processed by an in-process worker.
