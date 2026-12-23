@@ -12,18 +12,24 @@ const TEST_REMOTE: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST),
 
 use rust_iam_service::application::ports::{
     invitation_repository::{InvitationRepository, InvitationRepositoryError},
+    membership_administration_repository::IdentityStatusChange,
     password_hasher::PasswordHasher,
+};
+use rust_iam_service::domain::value_objects::{
+    identity_id::IdentityId, identity_status::IdentityStatus, organization_id::OrganizationId,
 };
 
 use rust_iam_service::{
     application::use_cases::{
-        authenticate_identity::{AuthenticateIdentity, AuthenticationTokenDependencies},
+        authenticate_identity::{
+            AuthenticateIdentity, AuthenticateIdentityCommand, AuthenticationTokenDependencies,
+        },
         change_password::{ChangePassword, ChangePasswordCommand, ChangePasswordError},
         logout_identity::LogoutIdentity,
         manage_invitation::ManageInvitation,
         manage_membership::ManageMembership,
         refresh_identity::RefreshIdentity,
-        register_identity::RegisterIdentity,
+        register_identity::{RegisterIdentity, RegisterIdentityCommand},
     },
     infrastructure::{
         audit_log::AuditLogger,
@@ -1853,4 +1859,88 @@ async fn invitation_acceptance_waits_for_identity_status_change() {
     .await
     .expect("membership state remains queryable");
     assert!(!membership_exists);
+}
+
+
+#[tokio::test]
+async fn locking_identity_revokes_all_refresh_sessions() {
+    let (state, database) = build_test_app_state().await;
+    let actor_email = format!("status-admin-{}@example.com", Uuid::new_v4());
+    let target_email = format!("status-target-{}@example.com", Uuid::new_v4());
+    let password = "StrongPassword123!";
+
+    let actor = state
+        .register_identity
+        .execute(RegisterIdentityCommand {
+            user_id: Uuid::new_v4(),
+            email: actor_email,
+            password: password.to_owned(),
+        })
+        .await
+        .expect("register tenant admin actor");
+    let target = state
+        .register_identity
+        .execute(RegisterIdentityCommand {
+            user_id: Uuid::new_v4(),
+            email: target_email.clone(),
+            password: password.to_owned(),
+        })
+        .await
+        .expect("register target identity");
+
+    let organization_id: Uuid =
+        sqlx::query_scalar("SELECT id FROM organizations WHERE code = 'default'")
+            .fetch_one(&database)
+            .await
+            .expect("default organization");
+    sqlx::query(
+        r#"INSERT INTO identity_roles (identity_id, organization_id, role_id)
+           SELECT $1, $2, id FROM roles WHERE code = 'ADMIN'"#,
+    )
+    .bind(actor.identity_id)
+    .bind(organization_id)
+    .execute(&database)
+    .await
+    .expect("grant tenant ADMIN role");
+
+    state
+        .authenticate_identity
+        .execute(AuthenticateIdentityCommand {
+            email: target_email,
+            password: password.to_owned(),
+        })
+        .await
+        .expect("create target refresh session");
+
+    let active_before: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM refresh_tokens WHERE identity_id = $1 AND revoked_at IS NULL",
+    )
+    .bind(target.identity_id)
+    .fetch_one(&database)
+    .await
+    .expect("read active refresh sessions");
+    assert_eq!(active_before, 1);
+
+    state
+        .manage_membership
+        .change_identity_status(IdentityStatusChange {
+            actor_id: IdentityId::new(actor.identity_id),
+            target_id: IdentityId::new(target.identity_id),
+            organization_id: OrganizationId::new(organization_id),
+            new_status: IdentityStatus::Locked,
+            reason: "security regression test".to_owned(),
+            request_id: None,
+            client_ip: None,
+        })
+        .await
+        .expect("lock target identity");
+
+    let active_after: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM refresh_tokens WHERE identity_id = $1 AND revoked_at IS NULL",
+    )
+    .bind(target.identity_id)
+    .fetch_one(&database)
+    .await
+    .expect("read refresh sessions after lock");
+    assert_eq!(active_after, 0);
 }
