@@ -156,6 +156,7 @@ impl PasswordCredentialRepository for PostgresPasswordCredentialRepository {
     async fn update_and_revoke_refresh_tokens(
         &self,
         credential: &PasswordCredential,
+        expected_auth_version: i64,
     ) -> Result<(), PasswordCredentialRepositoryError> {
         let mut tx = self
             .pool
@@ -163,14 +164,18 @@ impl PasswordCredentialRepository for PostgresPasswordCredentialRepository {
             .await
             .map_err(|_| PasswordCredentialRepositoryError::Persistence)?;
 
-        let identity_exists: Option<uuid::Uuid> =
-            sqlx::query_scalar("SELECT id FROM identities WHERE id = $1 FOR UPDATE")
-                .bind(credential.identity_id().as_uuid())
-                .fetch_optional(&mut *tx)
-                .await
-                .map_err(|_| PasswordCredentialRepositoryError::Persistence)?;
-        if identity_exists.is_none() {
-            return Err(PasswordCredentialRepositoryError::NotFound);
+        let identity_state: Option<(String, i64)> = sqlx::query_as(
+            "SELECT status, auth_version FROM identities WHERE id = $1 FOR UPDATE",
+        )
+        .bind(credential.identity_id().as_uuid())
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(|_| PasswordCredentialRepositoryError::Persistence)?;
+        match identity_state {
+            Some((status, auth_version))
+                if status == "active" && auth_version == expected_auth_version => {}
+            Some(_) => return Err(PasswordCredentialRepositoryError::IdentityChanged),
+            None => return Err(PasswordCredentialRepositoryError::IdentityChanged),
         }
 
         let updated = sqlx::query(
