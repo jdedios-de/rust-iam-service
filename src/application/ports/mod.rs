@@ -11,3 +11,5 @@ pub mod registration_transaction;
 pub mod role_repository;
 pub mod token_issuer;
 pub mod token_verifier;
+pub mod invitation_repository;
+pub mod invitation_token_generator;
