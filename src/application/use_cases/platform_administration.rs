@@ -13,6 +13,8 @@ pub enum PlatformAdministrationUseCaseError {
     InvalidOperator,
     #[error("The one-time bootstrap has already been consumed")]
     AlreadyBootstrapped,
+    #[error("The one-time bootstrap must be completed before break-glass grants")]
+    BootstrapRequired,
     #[error("An active platform administrator already exists")]
     ActiveAdministratorExists,
     #[error("The last active platform administrator cannot be revoked")]
