@@ -12,15 +12,39 @@ psql --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" --set=ON_ERROR_STOP=1 <
 
 SELECT format('CREATE ROLE iam_migrator LOGIN PASSWORD %L', :'migrator_password')
 WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'iam_migrator') \gexec
-ALTER ROLE iam_migrator WITH LOGIN PASSWORD :'migrator_password';
+ALTER ROLE iam_migrator WITH LOGIN PASSWORD :'migrator_password' NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS NOINHERIT;
 
 SELECT format('CREATE ROLE iam_runtime LOGIN PASSWORD %L', :'runtime_password')
 WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'iam_runtime') \gexec
-ALTER ROLE iam_runtime WITH LOGIN PASSWORD :'runtime_password';
+ALTER ROLE iam_runtime WITH LOGIN PASSWORD :'runtime_password' NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS NOINHERIT;
 
 SELECT format('CREATE ROLE iam_operator LOGIN PASSWORD %L', :'operator_password')
 WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'iam_operator') \gexec
-ALTER ROLE iam_operator WITH LOGIN PASSWORD :'operator_password';
+ALTER ROLE iam_operator WITH LOGIN PASSWORD :'operator_password' NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS NOINHERIT;
+
+-- Remove every membership edge involving an application role. This prevents
+-- both inherited privileges and later SET ROLE escalation on existing volumes.
+DO $role_memberships$
+DECLARE
+    membership_record RECORD;
+BEGIN
+    FOR membership_record IN
+        SELECT DISTINCT granted_role.rolname AS granted_role_name,
+                        member_role.rolname AS member_role_name
+          FROM pg_auth_members membership
+          JOIN pg_roles granted_role ON granted_role.oid = membership.roleid
+          JOIN pg_roles member_role ON member_role.oid = membership.member
+         WHERE granted_role.rolname IN ('iam_migrator', 'iam_runtime', 'iam_operator')
+            OR member_role.rolname IN ('iam_migrator', 'iam_runtime', 'iam_operator')
+    LOOP
+        EXECUTE format(
+            'REVOKE %I FROM %I',
+            membership_record.granted_role_name,
+            membership_record.member_role_name
+        );
+    END LOOP;
+END;
+$role_memberships$;
 
 GRANT CONNECT ON DATABASE rust_iam TO iam_migrator, iam_runtime, iam_operator;
 REVOKE CREATE ON DATABASE rust_iam FROM PUBLIC;
