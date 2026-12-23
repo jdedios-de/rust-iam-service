@@ -30,9 +30,9 @@ This document describes the first HTTP surface for tenant-aware authorization. A
 | DELETE | `/api/v1/organizations/{organization_id}/admin/invitations/{invitation_id}` | `invitation:revoke` |
 | POST | `/api/v1/invitations/accept` | Authenticated invited identity; mailbox email must match invitation |
 | GET | `/api/v1/organizations/{organization_id}/admin/roles` | `role:read` |
-| POST/DELETE | tenant identity role assignment routes | Platform administrator only |
+| — | Role assignment and role-permission mutation | Offline/operator-controlled only; no HTTP route in v1 |
 
-The initial implementation deliberately does not expose role assignment, role-permission mutation, platform-administrator bootstrap, or break-glass operations over HTTP. Those remain offline/operator-controlled as specified in the platform-administration runbook.
+The initial implementation exposes the self identity read, tenant identity directory reads, membership listing/status updates, invitation create/list/revoke/accept, role catalogue read, and identity/membership status updates. Self-profile PATCH is not exposed because the exact editable fields and email-change verification flow remain undecided. Role assignment, role-permission mutation, platform-administrator bootstrap, and break-glass operations remain offline/operator-controlled; no HTTP route is defined for them.
 
 ## Data minimization
 
@@ -43,3 +43,24 @@ Identity read responses must expose only the fields required by the endpoint. Th
 Every protected route must be represented in the generated OpenAPI document with its bearer security requirement, request/response schemas, and relevant `400`, `401`, `403`, `404`, and `503` outcomes. Integration tests must cover missing/invalid credentials, missing organization context, inactive membership, insufficient permission, tenant isolation, platform-only permission rejection, and fail-closed behavior when authorization persistence is unavailable.
 
 The API implementation is considered complete only when these route-level behaviors and the corresponding tests are present. This document is the contract; it does not claim that every route in the table is already implemented.
+
+
+## Implemented route status
+
+The following routes are implemented in this incremental Task 9 change:
+
+- `GET /api/v1/identities/me`
+- `GET /api/v1/organizations/{organization_id}/admin/identities`
+- `GET /api/v1/organizations/{organization_id}/admin/identities/{identity_id}`
+- `PATCH /api/v1/organizations/{organization_id}/admin/identities/{identity_id}/status`
+- `GET /api/v1/organizations/{organization_id}/admin/memberships`
+- `PATCH /api/v1/organizations/{organization_id}/admin/memberships/{identity_id}/status`
+- `POST /api/v1/organizations/{organization_id}/admin/invitations`
+- `GET /api/v1/organizations/{organization_id}/admin/invitations`
+- `DELETE /api/v1/organizations/{organization_id}/admin/invitations/{invitation_id}`
+- `POST /api/v1/invitations/accept`
+- `GET /api/v1/organizations/{organization_id}/admin/roles`
+
+All organization-scoped routes require the bearer token and matching `X-Organization-ID` header. The acceptance route instead requires an authenticated identity and uses the identity email loaded from PostgreSQL; it does not trust a caller-supplied email. Invitation tokens are not returned by the API.
+
+The self-profile update route remains intentionally unavailable until the permitted profile fields and email verification behavior are defined. Role assignment and platform administration remain outside the HTTP API.
