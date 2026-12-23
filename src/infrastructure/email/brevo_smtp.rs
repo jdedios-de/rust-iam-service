@@ -1,0 +1,145 @@
+use std::{io::{Read, Write}, net::TcpStream, sync::Arc, time::Duration};
+
+use base64::{engine::general_purpose::STANDARD, Engine as _};
+use rustls::{ClientConfig, ClientConnection, RootCertStore, StreamOwned};
+use tokio::task;
+
+use crate::application::ports::email_delivery::{EmailDelivery, EmailDeliveryError, EmailMessage};
+
+#[derive(Clone)]
+pub struct BrevoSmtpEmailDelivery {
+    host: String,
+    port: u16,
+    username: String,
+    password: String,
+    sender: String,
+    tls_config: Arc<ClientConfig>,
+}
+
+impl BrevoSmtpEmailDelivery {
+    pub fn new(
+        host: String,
+        port: u16,
+        username: String,
+        password: String,
+        sender: String,
+    ) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
+        validate_header(&sender)?;
+        let roots = RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+        let tls_config = ClientConfig::builder()
+            .with_root_certificates(roots)
+            .with_no_client_auth();
+        Ok(Self {
+            host,
+            port,
+            username,
+            password,
+            sender,
+            tls_config: Arc::new(tls_config),
+        })
+    }
+
+    fn send_blocking(&self, message: EmailMessage) -> Result<(), EmailDeliveryError> {
+        validate_header(&message.recipient).map_err(|_| EmailDeliveryError::Permanent)?;
+        validate_header(&message.subject).map_err(|_| EmailDeliveryError::Permanent)?;
+        if !message.recipient.contains('@') || !self.sender.contains('@') {
+            return Err(EmailDeliveryError::Permanent);
+        }
+
+        let address = format!("{}:{}", self.host, self.port);
+        let socket = TcpStream::connect(address).map_err(|_| EmailDeliveryError::Transient)?;
+        socket.set_read_timeout(Some(Duration::from_secs(20))).ok();
+        socket.set_write_timeout(Some(Duration::from_secs(20))).ok();
+        let server_name = rustls::pki_types::ServerName::try_from(self.host.clone())
+            .map_err(|_| EmailDeliveryError::Permanent)?;
+        let connection = ClientConnection::new(self.tls_config.clone(), server_name)
+            .map_err(|_| EmailDeliveryError::Transient)?;
+        let mut stream = StreamOwned::new(connection, socket);
+
+        expect_response(&mut stream, &[220])?;
+        command(&mut stream, "EHLO rust-iam-service\r\n", &[250])?;
+        command(&mut stream, "AUTH LOGIN\r\n", &[334])?;
+        command(&mut stream, &format!("{}\r\n", STANDARD.encode(&self.username)), &[334])?;
+        command(&mut stream, &format!("{}\r\n", STANDARD.encode(&self.password)), &[235])?;
+        command(&mut stream, &format!("MAIL FROM:<{}>\r\n", self.sender), &[250])?;
+        command(&mut stream, &format!("RCPT TO:<{}>\r\n", message.recipient), &[250, 251])?;
+        command(&mut stream, "DATA\r\n", &[354])?;
+
+        let body = message.text_body.replace("\r\n", "\n").replace('\r', "\n");
+        let escaped_body = body.lines().map(|line| {
+            if line.starts_with('.') { format!(".{line}") } else { line.to_owned() }
+        }).collect::<Vec<_>>().join("\r\n");
+        let payload = format!(
+            "From: <{}>\r\nTo: <{}>\r\nSubject: {}\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: 8bit\r\n\r\n{}\r\n.\r\n",
+            self.sender, message.recipient, message.subject, escaped_body
+        );
+        stream.write_all(payload.as_bytes()).map_err(|_| EmailDeliveryError::Transient)?;
+        stream.flush().map_err(|_| EmailDeliveryError::Transient)?;
+        expect_response(&mut stream, &[250])?;
+        let _ = command(&mut stream, "QUIT\r\n", &[221]);
+        Ok(())
+    }
+}
+
+#[async_trait::async_trait]
+impl EmailDelivery for BrevoSmtpEmailDelivery {
+    async fn send(&self, message: EmailMessage) -> Result<(), EmailDeliveryError> {
+        let adapter = self.clone();
+        task::spawn_blocking(move || adapter.send_blocking(message))
+            .await
+            .map_err(|_| EmailDeliveryError::Transient)?
+    }
+}
+
+fn validate_header(value: &str) -> Result<(), ()> {
+    if value.is_empty() || value.contains('\r') || value.contains('\n') {
+        Err(())
+    } else {
+        Ok(())
+    }
+}
+
+fn command<S: Read + Write>(
+    stream: &mut S,
+    value: &str,
+    accepted: &[u16],
+) -> Result<(), EmailDeliveryError> {
+    stream.write_all(value.as_bytes()).map_err(|_| EmailDeliveryError::Transient)?;
+    stream.flush().map_err(|_| EmailDeliveryError::Transient)?;
+    expect_response(stream, accepted)
+}
+
+fn expect_response<S: Read>(
+    stream: &mut S,
+    accepted: &[u16],
+) -> Result<(), EmailDeliveryError> {
+    let mut response = Vec::new();
+    let mut line = Vec::new();
+    loop {
+        let mut byte = [0u8; 1];
+        stream.read_exact(&mut byte).map_err(|_| EmailDeliveryError::Transient)?;
+        line.push(byte[0]);
+        if byte[0] == b'\n' {
+            response.extend_from_slice(&line);
+            let code = line.get(0..3)
+                .and_then(|digits| std::str::from_utf8(digits).ok())
+                .and_then(|digits| digits.parse::<u16>().ok())
+                .ok_or(EmailDeliveryError::Transient)?;
+            let continuation = line.get(3) == Some(&b'-');
+            line.clear();
+            if !continuation {
+                if accepted.contains(&code) {
+                    return Ok(());
+                }
+                return if (400..600).contains(&code) && code < 500 {
+                    Err(EmailDeliveryError::Transient)
+                } else {
+                    Err(EmailDeliveryError::Permanent)
+                };
+            }
+        }
+        if response.len() + line.len() > 16 * 1024 {
+            return Err(EmailDeliveryError::Transient);
+        }
+    }
+}
