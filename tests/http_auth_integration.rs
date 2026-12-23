@@ -2162,3 +2162,118 @@ async fn password_change_rejects_access_token_for_locked_identity() {
 
     database.close().await;
 }
+
+
+#[tokio::test]
+async fn password_change_invalidates_existing_access_tokens() {
+    let (state, database) = build_test_app_state().await;
+    let rate_limiter: Arc<dyn AuthRateLimiter> = Arc::new(AllowAllRateLimiter);
+    let client_ip_config = build_client_ip_config(&[]).expect("valid test client IP configuration");
+    let client = Client::tracked(build_rocket(
+        state,
+        rate_limiter,
+        client_ip_config,
+        database.clone(),
+    ))
+    .await
+    .expect("Could not create Rocket test client");
+
+    let email = format!("password-version-{}@example.com", Uuid::new_v4());
+    let password = "StrongPassword123!";
+    let registration = client
+        .post("/api/v1/auth/register")
+        .remote(TEST_REMOTE)
+        .header(ContentType::JSON)
+        .body(
+            json!({
+                "user_id": Uuid::new_v4(),
+                "email": email,
+                "password": password
+            })
+            .to_string(),
+        )
+        .dispatch()
+        .await;
+    assert_eq!(registration.status(), Status::Ok);
+
+    let login = client
+        .post("/api/v1/auth/login")
+        .remote(TEST_REMOTE)
+        .header(ContentType::JSON)
+        .body(json!({"email": email, "password": password}).to_string())
+        .dispatch()
+        .await;
+    assert_eq!(login.status(), Status::Ok);
+    let body: Value =
+        serde_json::from_str(&login.into_string().await.expect("login response body"))
+            .expect("valid login response");
+    let access_token = body["access_token"]
+        .as_str()
+        .expect("access token")
+        .to_owned();
+    let identity_id = Uuid::parse_str(body["identity_id"].as_str().expect("identity id"))
+        .expect("valid identity id");
+
+    let change = client
+        .post("/api/v1/auth/change-password")
+        .remote(TEST_REMOTE)
+        .header(ContentType::JSON)
+        .header(Header::new(
+            "Authorization",
+            format!("Bearer {access_token}"),
+        ))
+        .body(
+            json!({
+                "current_password": password,
+                "new_password": "NewStrongPassword456!"
+            })
+            .to_string(),
+        )
+        .dispatch()
+        .await;
+    assert_eq!(change.status(), Status::NoContent);
+
+    let auth_version: i64 =
+        sqlx::query_scalar("SELECT auth_version FROM identities WHERE id = $1")
+            .bind(identity_id)
+            .fetch_one(&database)
+            .await
+            .expect("identity authentication version");
+    assert_eq!(auth_version, 2, "password change increments auth version");
+
+    let verification = client
+        .get("/api/v1/auth/verify")
+        .header(Header::new(
+            "Authorization",
+            format!("Bearer {access_token}"),
+        ))
+        .dispatch()
+        .await;
+    assert_eq!(
+        verification.status(),
+        Status::Unauthorized,
+        "password change must invalidate the previously issued access token"
+    );
+
+    let organization_id: Uuid =
+        sqlx::query_scalar("SELECT id FROM organizations WHERE code = 'default'")
+            .fetch_one(&database)
+            .await
+            .expect("default organization");
+    let self_profile = client
+        .get("/api/v1/identities/me")
+        .header(Header::new(
+            "Authorization",
+            format!("Bearer {access_token}"),
+        ))
+        .header(Header::new("X-Organization-ID", organization_id.to_string()))
+        .dispatch()
+        .await;
+    assert_eq!(
+        self_profile.status(),
+        Status::Unauthorized,
+        "protected tenant routes must reject stale access tokens"
+    );
+
+    database.close().await;
+}
