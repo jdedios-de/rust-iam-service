@@ -106,7 +106,7 @@ fn optional_env(name: &str) -> Option<String> {
         .filter(|value| !value.trim().is_empty())
 }
 
-fn is_secure_invitation_url(value: &str) -> bool {
+pub(crate) fn is_secure_invitation_url(value: &str) -> bool {
     let Some((scheme, remainder)) = value.split_once("://") else {
         return false;
     };
