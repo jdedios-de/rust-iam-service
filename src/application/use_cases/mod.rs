@@ -7,3 +7,4 @@ pub mod register_identity;
 
 #[cfg(test)]
 mod tests;
+pub mod manage_invitation;
