@@ -25,5 +25,5 @@ ALTER ROLE iam_operator WITH LOGIN PASSWORD :'operator_password';
 GRANT CONNECT ON DATABASE rust_iam TO iam_migrator, iam_runtime, iam_operator;
 GRANT CREATE ON DATABASE rust_iam TO iam_migrator;
 GRANT USAGE, CREATE ON SCHEMA public TO iam_migrator;
-GRANT USAGE ON SCHEMA public TO iam_runtime;
+GRANT USAGE ON SCHEMA public TO iam_runtime, iam_operator;
 SQL
