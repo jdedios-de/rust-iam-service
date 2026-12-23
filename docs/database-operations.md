@@ -8,10 +8,10 @@ The application uses separate PostgreSQL credentials for schema migrations, norm
 |---|---|---|
 | `iam_user` | PostgreSQL container/bootstrap administrator | Superuser; used only for database administration and initial role provisioning |
 | `iam_migrator` | One-shot schema migration runner | Creates and owns schema objects; not used by the API |
-| `iam_runtime` | Long-running IAM HTTP API and outbox worker | Limited DML on identity, credential, session, membership, invitation, and outbox tables; read-only authorization catalogue and platform-admin lookup; audit writes only through the append function |
+| `iam_runtime` | Long-running IAM HTTP API and outbox worker | Limited DML on identity, credential, session, membership-status, invitation, and outbox tables; read-only authorization catalogue and platform-admin lookup; membership and role inserts are restricted to a SECURITY DEFINER registration function that assigns only the default USER role; audit writes only through the append function |
 | `iam_operator` | Offline break-glass binary | Narrow table/column privileges for platform-admin bootstrap/grant/revocation and failed-outbox retry; audit writes only through the append function |
 
-The migration `20261223150000_grant_runtime_database_privileges.sql` applies the runtime and operator grants after the schema exists. The runtime role cannot write platform-administrator grants, platform bootstrap state, role definitions, role-permission mappings, migration metadata, or audit rows directly. New tables require explicit privilege decisions in their migration; do not add blanket default DML grants.
+The migration `20261223150000_grant_runtime_database_privileges.sql` applies the runtime and operator grants after the schema exists. The runtime role cannot write platform-administrator grants, platform bootstrap state, role definitions, role-permission mappings, migration metadata, or audit rows directly. It also cannot directly insert membership or role-assignment rows; registration uses a narrow database function that assigns only the default organization and USER role. New tables require explicit privilege decisions in their migration; do not add blanket default DML grants.
 
 ## Local Docker Compose setup
 
