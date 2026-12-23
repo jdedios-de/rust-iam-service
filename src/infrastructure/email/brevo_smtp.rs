@@ -28,7 +28,7 @@ impl BrevoSmtpEmailDelivery {
         username: String,
         password: String,
         sender: String,
-    ) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
+    ) -> Result<Self, std::io::Error> {
         if !validate_header(&sender) {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::InvalidInput,
