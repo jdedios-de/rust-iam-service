@@ -113,6 +113,9 @@ fn map_error(error: PlatformAdministrationError) -> PlatformAdministrationUseCas
         PlatformAdministrationError::AlreadyBootstrapped => {
             PlatformAdministrationUseCaseError::AlreadyBootstrapped
         }
+        PlatformAdministrationError::BootstrapRequired => {
+            PlatformAdministrationUseCaseError::BootstrapRequired
+        }
         PlatformAdministrationError::ActiveAdministratorExists => {
             PlatformAdministrationUseCaseError::ActiveAdministratorExists
         }
