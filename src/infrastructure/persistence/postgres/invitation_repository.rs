@@ -162,16 +162,21 @@ impl InvitationRepository for PostgresInvitationRepository {
         )
         .await?;
 
-        // Serialize quota checks per organization so concurrent administrators
-        // cannot race past the pending-invitation ceiling.
-        let organization_exists: Option<uuid::Uuid> = sqlx::query_scalar(
-            "SELECT id FROM organizations WHERE id = $1 AND status = 'active' FOR UPDATE",
+        // A transaction-scoped advisory lock serializes quota checks per
+        // organization without granting the runtime role table UPDATE access.
+        sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))")
+            .bind(invitation.organization_id.as_uuid())
+            .execute(&mut *tx)
+            .await
+            .map_err(|_| InvitationRepositoryError::Persistence)?;
+        let organization_active: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM organizations WHERE id = $1 AND status = 'active')",
         )
         .bind(invitation.organization_id.as_uuid())
-        .fetch_optional(&mut *tx)
+        .fetch_one(&mut *tx)
         .await
         .map_err(|_| InvitationRepositoryError::Persistence)?;
-        if organization_exists.is_none() {
+        if !organization_active {
             return Err(InvitationRepositoryError::Forbidden);
         }
         let pending_count: i64 = sqlx::query_scalar(
