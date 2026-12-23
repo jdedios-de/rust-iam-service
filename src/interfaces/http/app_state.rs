@@ -1,8 +1,6 @@
 use std::sync::Arc;
 
-use crate::application::ports::{
-    auth_rate_limiter::AuthRateLimiter, authorization_repository::AuthorizationRepository,
-};
+use crate::application::ports::authorization_repository::AuthorizationRepository;
 
 use crate::application::use_cases::{
     authenticate_identity::AuthenticateIdentity, change_password::ChangePassword,
