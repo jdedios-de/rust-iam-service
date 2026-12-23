@@ -927,6 +927,7 @@ async fn protected_administration_routes_deny_identity_without_tenant_membership
     let password = "StrongPassword123!";
     let registration = client
         .post("/api/v1/auth/register")
+        .remote(TEST_REMOTE)
         .header(ContentType::JSON)
         .body(
             json!({
