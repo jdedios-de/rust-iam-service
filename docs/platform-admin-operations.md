@@ -8,7 +8,7 @@ The platform_admin_operations binary performs exceptional platform-administrator
 ## Operator controls
 
 Every invocation requires:
-- DATABASE_URL: connection to the IAM PostgreSQL database using an operator-controlled account.
+- IAM_BREAK_GLASS_DATABASE_URL: connection to the IAM PostgreSQL database using an operator-controlled account.
 - IAM_BREAK_GLASS_OPERATOR: short operator/change-ticket identifier (1–100 characters).
 - IAM_BREAK_GLASS_CONFIRM: exact value I UNDERSTAND THIS IS A BREAK-GLASS OPERATION.
 
@@ -22,7 +22,7 @@ Choose an existing identity whose owner has been verified through an out-of-band
 
     IAM_BREAK_GLASS_OPERATOR="change-1234" \
     IAM_BREAK_GLASS_CONFIRM="I UNDERSTAND THIS IS A BREAK-GLASS OPERATION" \
-    DATABASE_URL="..." \
+    IAM_BREAK_GLASS_DATABASE_URL="..." \
     cargo run --bin platform_admin_operations -- bootstrap "<identity-uuid>" "Initial platform administrator bootstrap"
 
 The operation serializes on a PostgreSQL advisory lock, locks the singleton bootstrap-state row, confirms bootstrap has never been consumed, verifies the target identity is active, inserts the first platform-administrator grant, marks bootstrap consumed, and appends the audit event in one transaction. It refuses to run if an active platform administrator already exists. Migrations never create a platform-administrator grant.
