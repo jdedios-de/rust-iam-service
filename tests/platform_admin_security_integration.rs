@@ -1,3 +1,4 @@
+use std::str::FromStr;
 use rust_iam_service::{
     application::{
         ports::membership_administration_repository::{
@@ -39,13 +40,34 @@ async fn register_identity(pool: &sqlx::PgPool, label: &str) -> Uuid {
 async fn platform_admin_break_glass_boundaries_are_enforced() {
     dotenvy::from_filename(".env.test").expect("Could not load .env.test");
     let database_url = std::env::var("DATABASE_URL").expect("DATABASE_URL must be configured");
-    let pool = rust_iam_service::infrastructure::persistence::postgres::connection::create_connection_pool(&database_url)
+
+    // Give this test its own schema so bootstrap state from other tests or
+    // previous local runs cannot affect the one-time administrator setup.
+    let admin_pool =
+        rust_iam_service::infrastructure::persistence::postgres::connection::create_connection_pool(
+            &database_url,
+        )
         .await
         .expect("Could not connect to PostgreSQL");
+    let schema = format!("platform_admin_test_{}", Uuid::new_v4().simple());
+    sqlx::query(&format!("CREATE SCHEMA {schema}"))
+        .execute(&admin_pool)
+        .await
+        .expect("Could not create isolated platform-admin test schema");
+
+    let connect_options = sqlx::postgres::PgConnectOptions::from_str(&database_url)
+        .expect("DATABASE_URL should be a valid PostgreSQL connection string")
+        .options(&format!("-c search_path={schema},public"));
+    let pool = sqlx::postgres::PgPoolOptions::new()
+        .max_connections(10)
+        .connect_with(connect_options)
+        .await
+        .expect("Could not connect to isolated platform-admin test schema");
+
     sqlx::migrate!("./migrations")
         .run(&pool)
         .await
-        .expect("Could not run migrations");
+        .expect("Could not run migrations in isolated test schema");
 
     let first_admin = register_identity(&pool, "platform-first").await;
     let second_admin = register_identity(&pool, "platform-second").await;
@@ -208,4 +230,9 @@ async fn platform_admin_break_glass_boundaries_are_enforced() {
     );
 
     pool.close().await;
+    sqlx::query(&format!("DROP SCHEMA {schema} CASCADE"))
+        .execute(&admin_pool)
+        .await
+        .expect("Could not remove isolated platform-admin test schema");
+    admin_pool.close().await;
 }
