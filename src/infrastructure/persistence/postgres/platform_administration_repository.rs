@@ -34,14 +34,13 @@ async fn ensure_active_identity(
     tx: &mut Transaction<'_, Postgres>,
     identity_id: Uuid,
 ) -> Result<(), PlatformAdministrationError> {
-    let active: bool = sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM identities WHERE id = $1 AND status = 'active')",
-    )
-    .bind(identity_id)
-    .fetch_one(&mut **tx)
-    .await
-    .map_err(|_| PlatformAdministrationError::Persistence)?;
-    if !active {
+    let status: Option<String> =
+        sqlx::query_scalar("SELECT status FROM identities WHERE id = $1 FOR UPDATE")
+            .bind(identity_id)
+            .fetch_optional(&mut **tx)
+            .await
+            .map_err(|_| PlatformAdministrationError::Persistence)?;
+    if status.as_deref() != Some("active") {
         return Err(PlatformAdministrationError::NotFoundOrInvalid);
     }
     Ok(())
