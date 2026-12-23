@@ -109,7 +109,8 @@ where
         let plaintext = match self.cipher.decrypt(&ciphertext).await {
             Ok(value) => value,
             Err(_) => {
-                self.mark_failed(claimed.id, "payload_decryption_failed").await?;
+                self.mark_failed(claimed.id, "payload_decryption_failed")
+                    .await?;
                 return Ok(true);
             }
         };
@@ -124,11 +125,13 @@ where
         match self.delivery.send(message).await {
             Ok(()) => self.mark_sent(claimed.id).await?,
             Err(EmailDeliveryError::Permanent) => {
-                self.mark_failed(claimed.id, "provider_permanent_rejection").await?
+                self.mark_failed(claimed.id, "provider_permanent_rejection")
+                    .await?
             }
             Err(EmailDeliveryError::Transient) => {
                 if claimed.attempt_count >= self.max_attempts {
-                    self.mark_failed(claimed.id, "max_attempts_exceeded").await?;
+                    self.mark_failed(claimed.id, "max_attempts_exceeded")
+                        .await?;
                 } else {
                     let delay = retry_delay_seconds(claimed.attempt_count);
                     sqlx::query(
@@ -199,7 +202,9 @@ where
 
 fn retry_delay_seconds(attempt_count: i32) -> i64 {
     let exponent = (attempt_count - 1).clamp(0, 10) as u32;
-    30_i64.saturating_mul(2_i64.pow(exponent)).min(MAX_BACKOFF_SECONDS)
+    30_i64
+        .saturating_mul(2_i64.pow(exponent))
+        .min(MAX_BACKOFF_SECONDS)
 }
 
 #[cfg(test)]
