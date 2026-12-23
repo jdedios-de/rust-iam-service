@@ -17,7 +17,6 @@ use crate::infrastructure::{
     audit_log::AuditLogger,
     persistence::postgres::{
         identity_repository::PostgresIdentityRepository,
-        role_repository::PostgresRoleRepository,
         invitation_repository::PostgresInvitationRepository,
         membership_administration_repository::PostgresMembershipAdministrationRepository,
         password_credential_repository::PostgresPasswordCredentialRepository,
