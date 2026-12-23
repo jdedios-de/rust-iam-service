@@ -106,7 +106,6 @@ fn optional_env(name: &str) -> Option<String> {
         .filter(|value| !value.trim().is_empty())
 }
 
-
 pub(crate) fn validate_jwt_secret(secret: &str) -> Result<(), &'static str> {
     if secret.as_bytes().len() < 32 {
         return Err("JWT_SECRET must be at least 32 bytes; use a cryptographically random secret");
