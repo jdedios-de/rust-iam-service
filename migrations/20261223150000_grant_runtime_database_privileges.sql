@@ -321,7 +321,7 @@ BEGIN
         EXECUTE 'GRANT UPDATE (status, revoked_by, revoked_at) ON invitations TO iam_runtime';
         EXECUTE 'GRANT SELECT, DELETE ON email_outbox TO iam_runtime';
         EXECUTE 'GRANT INSERT (invitation_id, message_type, encrypted_payload) ON email_outbox TO iam_runtime';
-        EXECUTE 'GRANT UPDATE (status, attempt_count, next_attempt_at, locked_until, lock_token, encrypted_payload, payload_erased_at, sent_at, last_error_code, updated_at) ON email_outbox TO iam_runtime';
+        EXECUTE 'GRANT UPDATE (status, attempt_count, next_attempt_at, locked_until, encrypted_payload, payload_erased_at, sent_at, last_error_code, updated_at) ON email_outbox TO iam_runtime';
 
         -- Audit writes must pass through the SECURITY DEFINER append function;
         -- the API role must never mutate audit rows directly.

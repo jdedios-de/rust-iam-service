@@ -73,7 +73,7 @@ impl BrevoSmtpEmailDelivery {
             .set_read_timeout(Some(Duration::from_secs(3)))
             .map_err(|_| EmailDeliveryError::Transient)?;
         socket
-            .set_write_timeout(Some(Duration::from_secs(20)))
+            .set_write_timeout(Some(Duration::from_secs(3)))
             .map_err(|_| EmailDeliveryError::Transient)?;
         let server_name = rustls::pki_types::ServerName::try_from(self.host.clone())
             .map_err(|_| EmailDeliveryError::Permanent)?;
