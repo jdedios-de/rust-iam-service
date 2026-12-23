@@ -19,6 +19,29 @@ use rust_iam_service::{
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
+async fn claim_outbox_row(pool: &sqlx::PgPool, invitation_id: Uuid) -> Result<Option<Uuid>, sqlx::Error> {
+    sqlx::query_scalar(
+        r#"WITH candidate AS (
+            SELECT id FROM email_outbox
+            WHERE invitation_id = $1
+              AND ((status = 'pending' AND next_attempt_at <= NOW())
+                OR (status = 'processing' AND locked_until <= NOW()))
+            ORDER BY next_attempt_at, created_at
+            LIMIT 1 FOR UPDATE SKIP LOCKED
+        )
+        UPDATE email_outbox o
+           SET status = 'processing', attempt_count = o.attempt_count + 1,
+               locked_until = NOW() + make_interval(secs => $2::double precision),
+               lock_token = gen_random_uuid(), updated_at = NOW()
+          FROM candidate c WHERE o.id = c.id
+        RETURNING o.lock_token"#,
+    )
+    .bind(invitation_id)
+    .bind(180_i64)
+    .fetch_optional(pool)
+    .await
+}
+
 #[tokio::test]
 async fn invitation_and_outbox_are_atomic() {
     dotenvy::from_filename(".env.test").expect("Could not load .env.test");
@@ -107,6 +130,131 @@ async fn invitation_and_outbox_are_atomic() {
             .expect("Could not query outbox");
     assert_eq!(successful_invitation_count, 1);
     assert_eq!(successful_outbox_count, 1);
+
+    // The per-organization quota is enforced while holding the organization
+    // row lock. Fill only the remaining slots so this test is repeatable.
+    let pending_count: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM invitations WHERE organization_id = $1 AND status = 'pending' AND expires_at > NOW()",
+    )
+    .bind(organization_id.as_uuid())
+    .fetch_one(&pool)
+    .await
+    .expect("Could not count pending invitations");
+    let filler_count = (500_i64 - pending_count).max(0) as i32;
+    let quota_prefix = Uuid::new_v4().to_string();
+    sqlx::query(
+        r#"INSERT INTO invitations (organization_id, email, token_hash, created_by, expires_at)
+           SELECT $1,
+                  'quota-' || $2 || '-' || sequence_no::text || '@example.test',
+                  digest(gen_random_uuid()::text, 'sha256'),
+                  $3,
+                  NOW() + INTERVAL '7 days'
+           FROM generate_series(1, $4::integer) AS sequence_no"#,
+    )
+    .bind(organization_id.as_uuid())
+    .bind(&quota_prefix)
+    .bind(actor_id.as_uuid())
+    .bind(filler_count)
+    .execute(&pool)
+    .await
+    .expect("Could not prepare organization quota fixture");
+
+    let quota_result = repository.create(CreateInvitation {
+        id: Uuid::new_v4(),
+        actor_id,
+        organization_id,
+        email: format!("quota-check-{}@example.test", Uuid::new_v4()),
+        token_hash: Sha256::digest(Uuid::new_v4().as_bytes()).to_vec(),
+        expires_at: Utc::now() + Duration::days(7),
+        encrypted_email_payload: vec![9, 9, 9],
+        request_id: None,
+    }).await;
+    assert!(matches!(quota_result, Err(InvitationRepositoryError::QuotaExceeded)));
+
+    // Two simultaneous claimers must not own the same row. Expiring the first
+    // lease permits a new fencing token; the stale token cannot complete it.
+    let (claim_a, claim_b) = tokio::join!(
+        claim_outbox_row(&pool, successful_invitation_id),
+        claim_outbox_row(&pool, successful_invitation_id),
+    );
+    let claim_a = claim_a.expect("first worker claim query failed");
+    let claim_b = claim_b.expect("second worker claim query failed");
+    assert_ne!(claim_a.is_some(), claim_b.is_some());
+    let first_token = claim_a.or(claim_b).expect("one worker should claim the row");
+
+    sqlx::query("UPDATE email_outbox SET locked_until = NOW() - INTERVAL '1 second' WHERE invitation_id = $1")
+        .bind(successful_invitation_id)
+        .execute(&pool)
+        .await
+        .expect("Could not expire first lease");
+    let second_token = claim_outbox_row(&pool, successful_invitation_id)
+        .await
+        .expect("second claim query failed")
+        .expect("expired lease should be reclaimable");
+    assert_ne!(first_token, second_token);
+
+    let stale_completion = sqlx::query(
+        "UPDATE email_outbox SET status = 'sent', sent_at = NOW(), locked_until = NULL, lock_token = NULL WHERE invitation_id = $1 AND status = 'processing' AND lock_token = $2",
+    )
+    .bind(successful_invitation_id)
+    .bind(first_token)
+    .execute(&pool)
+    .await
+    .expect("Could not test stale worker completion");
+    assert_eq!(stale_completion.rows_affected(), 0);
+
+    let heartbeat = sqlx::query(
+        "UPDATE email_outbox SET locked_until = NOW() + make_interval(secs => 180) WHERE invitation_id = $1 AND status = 'processing' AND lock_token = $2",
+    )
+    .bind(successful_invitation_id)
+    .bind(second_token)
+    .execute(&pool)
+    .await
+    .expect("Could not renew outbox lease");
+    assert_eq!(heartbeat.rows_affected(), 1);
+
+    sqlx::query("UPDATE invitations SET status = 'revoked', revoked_by = $2, revoked_at = NOW() WHERE id = $1")
+        .bind(successful_invitation_id)
+        .bind(actor_id.as_uuid())
+        .execute(&pool)
+        .await
+        .expect("Could not revoke invitation fixture");
+    let deliverable: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM email_outbox o JOIN invitations i ON i.id = o.invitation_id WHERE o.id = (SELECT id FROM email_outbox WHERE invitation_id = $1) AND o.status = 'processing' AND o.lock_token = $2 AND i.status = 'pending' AND i.expires_at > NOW())",
+    )
+    .bind(successful_invitation_id)
+    .bind(second_token)
+    .fetch_one(&pool)
+    .await
+    .expect("Could not check invitation delivery eligibility");
+    assert!(!deliverable, "revoked invitations must not be delivered");
+
+    let cancelled = sqlx::query(
+        "UPDATE email_outbox SET status = 'failed', locked_until = NULL, lock_token = NULL, encrypted_payload = NULL, payload_erased_at = NOW(), last_error_code = 'invitation_inactive' WHERE invitation_id = $1 AND status = 'processing' AND lock_token = $2",
+    )
+    .bind(successful_invitation_id)
+    .bind(second_token)
+    .execute(&pool)
+    .await
+    .expect("Could not cancel stale invitation delivery");
+    assert_eq!(cancelled.rows_affected(), 1);
+
+    sqlx::query("DELETE FROM invitations WHERE organization_id = $1 AND email LIKE $2")
+        .bind(organization_id.as_uuid())
+        .bind(format!("quota-{quota_prefix}-%"))
+        .execute(&pool)
+        .await
+        .expect("Could not clean quota fixture");
+    sqlx::query("DELETE FROM email_outbox WHERE invitation_id = $1")
+        .bind(successful_invitation_id)
+        .execute(&pool)
+        .await
+        .expect("Could not clean outbox fixture");
+    sqlx::query("DELETE FROM invitations WHERE id = $1")
+        .bind(successful_invitation_id)
+        .execute(&pool)
+        .await
+        .expect("Could not clean invitation fixture");
 
     // The audit function rejects request IDs longer than 128 characters. This
     // deliberately fails after both INSERTs, proving the transaction rolls back.

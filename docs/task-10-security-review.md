@@ -2,7 +2,7 @@
 
 **Review target:** PR #46, including the follow-up database privilege separation changes  
 **Review type:** code, migration, container, CI, and operational-documentation review with targeted remediation  
-**Disposition:** the original database privilege blocker has been addressed in code by separating migration, runtime, and operator credentials. The new path still requires local validation against both a fresh and an existing PostgreSQL volume. Account-aware quotas, outbox lease handling, and independent audit/operational controls remain open. The service is **not yet production-ready**.
+**Disposition:** the original database privilege blocker has been addressed in code by separating migration, runtime, and operator credentials. The new path still requires local validation against both a fresh and an existing PostgreSQL volume. Invitation actor/organization rate limits, transactional pending-invitation quotas, and fenced/renewed outbox leases have been implemented in this PR. Independent audit/operational controls remain deployment requirements. The service is **not yet production-ready**.
 
 This document distinguishes implemented controls from residual risks. A green CI run proves that the configured build, lint, test, and container checks pass; it does not prove that production database privileges, secret distribution, backup recovery, or external audit retention are correctly configured.
 
@@ -29,27 +29,21 @@ The original startup path used the API pool to run migrations with the Compose P
 
 **Status:** automated least-privilege checks added in PR #46; local Compose fresh-volume and existing-volume upgrade validation remain required before deployment.
 
-### MEDIUM — Authentication and invitation limits are IP-only
+### MEDIUM — Authentication limits remain IP-only; invitation creation is layered
 
-The Redis limiter constructs keys from the operation scope and client IP. The current policy is five requests per 60 seconds. Invitation creation uses the same IP-based policy; there is no organization-level invitation quota or account-aware limit.
+Login, registration, and password-change controls still use the existing five-per-minute IP ceiling. Invitation creation retains that IP ceiling and adds atomic Redis limits of 10 creations per authenticated actor per hour and 100 per organization per hour. Redis keys hash stable actor/organization identifiers. PostgreSQL locks the organization row during the pending-invitation count and enforces a 500-pending-invitation ceiling, preventing concurrent administrators from racing past the quota.
 
-**Impact:** users behind a shared NAT can block one another, while an attacker distributed across IP addresses can evade a per-IP-only ceiling. A tenant administrator's invitation activity is not bounded across multiple source IPs.
+**Residual impact:** login, registration, and password-change attempts remain IP-limited only. Invitation creation is protected across IPs by actor and organization counters and by a transactional pending-invitation quota. The invitation thresholds are conservative v1 defaults and should be tuned using production traffic and abuse telemetry.
 
-**Recommended remediation:** add account-aware controls for login/password operations using a privacy-preserving stable account key, and an organization-level invitation quota in addition to the IP ceiling. Keep the Redis operation atomic and fail closed when the limiter is unavailable. Choose production thresholds from expected traffic and abuse monitoring rather than treating the current five-per-minute value as universally correct.
+**Status:** invitation abuse protections implemented and covered by Redis/PostgreSQL integration tests; account-aware authentication limits remain a separate future hardening decision.
 
-**Status:** residual application-level hardening item.
+### MEDIUM — Outbox delivery remains at-least-once
 
-### MEDIUM — Outbox leases do not renew during SMTP delivery
+A claimed outbox row receives a three-minute lease and a unique claim token. The worker renews the lease every 30 seconds while SMTP delivery is active. SMTP DNS lookup and TCP connection each have five-second deadlines; individual socket reads and writes have three-second deadlines. Every completion/retry/failure update is fenced by the claim token.
 
-A claimed outbox row receives a five-minute lease. The worker does not renew that lease while awaiting SMTP. The SMTP adapter has 20-second socket read/write timeouts, but connection establishment has no explicit application-level deadline and there is no single end-to-end send deadline.
+**Residual impact:** a provider may accept a message before the process loses its database connection and fails to mark the row sent; a retry can still duplicate delivery. A revocation can also commit immediately after the final pre-send check. Both are unavoidable windows around an external SMTP side effect without provider idempotency or a transactional delivery protocol. Acceptance always checks invitation state, so a revoked invitation cannot be used.
 
-**Impact:** if a delivery attempt exceeds the lease, another application instance can reclaim the row and send a duplicate. A provider may also accept a message before the process loses the database connection and fails to mark the row as sent; a later retry can send it again. These cases are consistent with the documented at-least-once guarantee, not exactly-once delivery.
-
-The worker checks invitation validity when claiming the outbox row. A concurrent revocation after that check can still result in a stale email being sent; acceptance remains blocked by the invitation's database state.
-
-**Recommended remediation:** bound the complete SMTP attempt, renew the processing lease while a claim is actively being processed, and re-check invitation state immediately before sending to narrow the revocation window. Preserve at-least-once semantics and document that a narrow duplicate/stale-notification race cannot be eliminated around an external SMTP side effect without provider idempotency or a different delivery protocol.
-
-**Status:** residual reliability/security hardening item; current behavior is explicitly at-least-once.
+**Status:** lease renewal, claim fencing, bounded SMTP operations, and a final invitation-state check are implemented. The remaining duplicate-delivery window is explicitly accepted under at-least-once semantics.
 
 ### HIGH — Audit hash chaining is not an independent immutable record
 
@@ -76,10 +70,9 @@ The approved v1 design uses explicit organization predicates and a server-loaded
 ## 3. Recommended completion order
 
 1. **Validate the migration/runtime/operator privilege split.** The implementation is now in PR #46; verify clean-volume initialization, existing-volume provisioning, migrations, and least-privilege behavior.
-2. Add account-aware and organization-level quotas without removing the current IP controls.
-3. Bound SMTP delivery and renew outbox leases; retain documented at-least-once behavior.
-4. Configure independent audit anchoring, verification alerts, secrets management, backup/restore, and incident-response operations in the target deployment environment.
-5. Revisit RLS only as a deliberate follow-up design decision.
+2. Tune the new actor/organization invitation limits from observed production traffic; decide separately whether login/password operations need account-aware limits.
+3. Configure independent audit anchoring, verification alerts, secrets management, backup/restore, and incident-response operations in the target deployment environment.
+4. Revisit RLS only as a deliberate follow-up design decision.
 
 ## 4. Merge and deployment decision
 
