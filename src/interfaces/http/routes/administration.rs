@@ -101,14 +101,29 @@ fn map_error(error: ManageMembershipError) -> (Status, Json<AdministrationError>
 )]
 #[patch("/<organization_id>/admin/identities/<identity_id>/status", format = "json", data = "<request>")]
 pub async fn update_identity_status(
-    organization_id: Uuid,
-    identity_id: Uuid,
+    organization_id: String,
+    identity_id: String,
     authorization: TenantAuthorization,
     state: &State<AppState>,
     trace: RequestTraceSpan,
     request: Json<IdentityStatusUpdateRequest>,
 ) -> Result<Status, (Status, Json<AdministrationError>)> {
-    let organization_id = OrganizationId::new(organization_id);
+    let organization_id = Uuid::parse_str(&organization_id).map(OrganizationId::new).map_err(|_| {
+        (
+            Status::BadRequest,
+            Json(AdministrationError {
+                error: "Invalid organization ID".to_owned(),
+            }),
+        )
+    })?;
+    let identity_id = Uuid::parse_str(&identity_id).map_err(|_| {
+        (
+            Status::BadRequest,
+            Json(AdministrationError {
+                error: "Invalid identity ID".to_owned(),
+            }),
+        )
+    })?;
     if authorization.principal().organization_id() != organization_id {
         return Err((
             Status::Forbidden,
@@ -172,14 +187,29 @@ pub async fn update_identity_status(
 )]
 #[patch("/<organization_id>/admin/memberships/<identity_id>/status", format = "json", data = "<request>")]
 pub async fn update_membership_status(
-    organization_id: Uuid,
-    identity_id: Uuid,
+    organization_id: String,
+    identity_id: String,
     authorization: TenantAuthorization,
     state: &State<AppState>,
     trace: RequestTraceSpan,
     request: Json<MembershipStatusUpdateRequest>,
 ) -> Result<Status, (Status, Json<AdministrationError>)> {
-    let organization_id = OrganizationId::new(organization_id);
+    let organization_id = Uuid::parse_str(&organization_id).map(OrganizationId::new).map_err(|_| {
+        (
+            Status::BadRequest,
+            Json(AdministrationError {
+                error: "Invalid organization ID".to_owned(),
+            }),
+        )
+    })?;
+    let identity_id = Uuid::parse_str(&identity_id).map_err(|_| {
+        (
+            Status::BadRequest,
+            Json(AdministrationError {
+                error: "Invalid identity ID".to_owned(),
+            }),
+        )
+    })?;
     if authorization.principal().organization_id() != organization_id {
         return Err((
             Status::Forbidden,
