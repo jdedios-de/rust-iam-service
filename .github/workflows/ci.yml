@@ -61,6 +61,20 @@ jobs:
           sudo apt-get update
           sudo apt-get install --yes postgresql-client
 
+      - name: Create existing-volume ownership fixture
+        env:
+          POSTGRES_USER: iam_user
+          POSTGRES_DB: rust_iam
+          PGHOST: 127.0.0.1
+          PGPASSWORD: iam_user_password
+        run: |
+          psql --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" --set=ON_ERROR_STOP=1 <<'SQL'
+          CREATE EXTENSION IF NOT EXISTS pgcrypto;
+          CREATE TABLE public.legacy_ownership_probe (id UUID PRIMARY KEY);
+          CREATE FUNCTION public.legacy_ownership_probe_fn()
+          RETURNS INTEGER LANGUAGE SQL AS $ SELECT 1 $;
+          SQL
+
       - name: Provision restricted database roles
         env:
           POSTGRES_USER: iam_user
@@ -71,6 +85,18 @@ jobs:
           IAM_RUNTIME_DB_PASSWORD: iam_runtime_password
           IAM_OPERATOR_DB_PASSWORD: iam_operator_password
         run: sh scripts/postgres/01-create-app-roles.sh
+
+      - name: Verify existing-object ownership transfer
+        env:
+          POSTGRES_USER: iam_user
+          POSTGRES_DB: rust_iam
+          PGHOST: 127.0.0.1
+          PGPASSWORD: iam_user_password
+        run: |
+          test "$(psql --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" --tuples-only --no-align --command "SELECT pg_get_userbyid(relowner) = 'iam_migrator' FROM pg_class WHERE oid = 'public.legacy_ownership_probe'::regclass")" = "t"
+          test "$(psql --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" --tuples-only --no-align --command "SELECT pg_get_userbyid(proowner) = 'iam_migrator' FROM pg_proc WHERE oid = 'public.legacy_ownership_probe_fn()'::regprocedure")" = "t"
+          test "$(psql --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" --tuples-only --no-align --command "SELECT pg_get_userbyid(extowner) = 'iam_user' FROM pg_extension WHERE extname = 'pgcrypto'")" = "t"
+          test "$(psql --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" --tuples-only --no-align --command "SELECT pg_get_userbyid(datdba) = 'iam_user' FROM pg_database WHERE datname = current_database()")" = "t"
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
