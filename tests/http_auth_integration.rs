@@ -693,6 +693,7 @@ async fn http_authentication_flow_works() {
     let password_change_request_id = format!("password-change-{}", Uuid::new_v4());
     let change_password_response = client
         .post("/api/v1/auth/change-password")
+        .remote(TEST_REMOTE)
         .header(Header::new(
             "x-request-id",
             password_change_request_id.clone(),
@@ -730,6 +731,7 @@ async fn http_authentication_flow_works() {
     let failed_password_change_request_id = format!("password-change-failed-{}", Uuid::new_v4());
     let failed_password_change_response = client
         .post("/api/v1/auth/change-password")
+        .remote(TEST_REMOTE)
         .header(Header::new(
             "x-request-id",
             failed_password_change_request_id.clone(),
