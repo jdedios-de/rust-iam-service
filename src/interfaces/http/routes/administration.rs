@@ -5,7 +5,9 @@ use uuid::Uuid;
 
 use crate::{
     application::{
-        ports::membership_administration_repository::{IdentityStatusChange, MembershipStatusChange},
+        ports::membership_administration_repository::{
+            IdentityStatusChange, MembershipStatusChange,
+        },
         use_cases::manage_membership::ManageMembershipError,
     },
     domain::{
@@ -16,8 +18,7 @@ use crate::{
         },
     },
     interfaces::http::{
-        app_state::AppState, authorization::TenantAuthorization,
-        observability::RequestTraceSpan,
+        app_state::AppState, authorization::TenantAuthorization, observability::RequestTraceSpan,
     },
 };
 
@@ -63,9 +64,7 @@ fn map_error(error: ManageMembershipError) -> (Status, Json<AdministrationError>
         ManageMembershipError::InvalidReason | ManageMembershipError::InvalidTransition => {
             (Status::BadRequest, "Invalid status change request")
         }
-        ManageMembershipError::NotFound => {
-            (Status::NotFound, "Identity or membership not found")
-        }
+        ManageMembershipError::NotFound => (Status::NotFound, "Identity or membership not found"),
         ManageMembershipError::Forbidden => (Status::Forbidden, "Operation is not permitted"),
         ManageMembershipError::Unavailable => (
             Status::ServiceUnavailable,
@@ -99,7 +98,11 @@ fn map_error(error: ManageMembershipError) -> (Status, Json<AdministrationError>
         (status = 503, description = "Authorization or administration storage unavailable", body = AdministrationError)
     )
 )]
-#[patch("/<organization_id>/admin/identities/<identity_id>/status", format = "json", data = "<request>")]
+#[patch(
+    "/<organization_id>/admin/identities/<identity_id>/status",
+    format = "json",
+    data = "<request>"
+)]
 pub async fn update_identity_status(
     organization_id: String,
     identity_id: String,
@@ -108,14 +111,16 @@ pub async fn update_identity_status(
     trace: RequestTraceSpan,
     request: Json<IdentityStatusUpdateRequest>,
 ) -> Result<Status, (Status, Json<AdministrationError>)> {
-    let organization_id = Uuid::parse_str(&organization_id).map(OrganizationId::new).map_err(|_| {
-        (
-            Status::BadRequest,
-            Json(AdministrationError {
-                error: "Invalid organization ID".to_owned(),
-            }),
-        )
-    })?;
+    let organization_id = Uuid::parse_str(&organization_id)
+        .map(OrganizationId::new)
+        .map_err(|_| {
+            (
+                Status::BadRequest,
+                Json(AdministrationError {
+                    error: "Invalid organization ID".to_owned(),
+                }),
+            )
+        })?;
     let identity_id = Uuid::parse_str(&identity_id).map_err(|_| {
         (
             Status::BadRequest,
@@ -185,7 +190,11 @@ pub async fn update_identity_status(
         (status = 503, description = "Authorization or administration storage unavailable", body = AdministrationError)
     )
 )]
-#[patch("/<organization_id>/admin/memberships/<identity_id>/status", format = "json", data = "<request>")]
+#[patch(
+    "/<organization_id>/admin/memberships/<identity_id>/status",
+    format = "json",
+    data = "<request>"
+)]
 pub async fn update_membership_status(
     organization_id: String,
     identity_id: String,
