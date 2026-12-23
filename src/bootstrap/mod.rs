@@ -130,7 +130,9 @@ pub async fn build_app(_config: AppConfig) -> Result<AppComponents, Box<dyn std:
         )),
         (None, None) => None,
         _ => {
-            return Err("Invitation encryption key and URL base must be configured together".into());
+            return Err(
+                "Invitation encryption key and URL base must be configured together".into(),
+            );
         }
     };
 
