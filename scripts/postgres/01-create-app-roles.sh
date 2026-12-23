@@ -19,7 +19,7 @@ WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'iam_runtime') \gexec
 ALTER ROLE iam_runtime WITH LOGIN PASSWORD :'runtime_password';
 
 SELECT format('CREATE ROLE iam_operator LOGIN PASSWORD %L', :'operator_password')
-WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'iam_operator') \\gexec
+WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'iam_operator') \gexec
 ALTER ROLE iam_operator WITH LOGIN PASSWORD :'operator_password';
 
 GRANT CONNECT ON DATABASE rust_iam TO iam_migrator, iam_runtime, iam_operator;
