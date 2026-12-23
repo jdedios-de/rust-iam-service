@@ -22,20 +22,20 @@ use crate::application::use_cases::{
 };
 use crate::infrastructure::{
     audit_log::AuditLogger,
+    email::{brevo_smtp::BrevoSmtpEmailDelivery, outbox_worker::EmailOutboxWorker},
     persistence::postgres::{
         authorization_repository::PostgresAuthorizationRepository,
+        invitation_repository::PostgresInvitationRepository,
         membership_administration_repository::PostgresMembershipAdministrationRepository,
         refresh_token_repository::PostgresRefreshTokenRepository,
     },
     security::{
         argon2_password_hasher::Argon2PasswordHasher, dummy_password::generate_random_secret,
+        invitation_payload_cipher::InvitationPayloadCipher,
+        invitation_token_generator::SecureInvitationTokenGenerator,
         jwt_token_issuer::JwtTokenIssuer, jwt_token_verifier::JwtTokenVerifier,
         refresh_token_generator::SecureRefreshTokenGenerator,
-        invitation_token_generator::SecureInvitationTokenGenerator,
-        invitation_payload_cipher::InvitationPayloadCipher,
     },
-    email::{brevo_smtp::BrevoSmtpEmailDelivery, outbox_worker::EmailOutboxWorker},
-    persistence::postgres::invitation_repository::PostgresInvitationRepository,
 };
 use crate::interfaces::http::app_state::AppState;
 
@@ -119,25 +119,22 @@ pub async fn build_app(_config: AppConfig) -> Result<AppComponents, Box<dyn std:
         _config.invitation_payload_encryption_key.as_deref(),
         _config.invitation_url_base.clone(),
     ) {
-        (Some(key), Some(url)) => Some(Arc::new(crate::application::use_cases::manage_invitation::ManageInvitation::new(
-            PostgresInvitationRepository::new(pool.clone()),
-            SecureInvitationTokenGenerator,
-            rate_limiter.clone(),
-            InvitationPayloadCipher::from_hex_key(key)?,
-            url,
-        ))),
+        (Some(key), Some(url)) => Some(Arc::new(
+            crate::application::use_cases::manage_invitation::ManageInvitation::new(
+                PostgresInvitationRepository::new(pool.clone()),
+                SecureInvitationTokenGenerator,
+                rate_limiter.clone(),
+                InvitationPayloadCipher::from_hex_key(key)?,
+                url,
+            ),
+        )),
         (None, None) => None,
-        _ => return Err("Invitation encryption key and URL base must be configured together".into()),
+        _ => {
+            return Err("Invitation encryption key and URL base must be configured together".into());
+        }
     };
 
-    if let (
-        Some(key),
-        Some(host),
-        Some(port),
-        Some(username),
-        Some(password),
-        Some(sender),
-    ) = (
+    if let (Some(key), Some(host), Some(port), Some(username), Some(password), Some(sender)) = (
         _config.invitation_payload_encryption_key.clone(),
         _config.brevo_smtp_host.clone(),
         _config.brevo_smtp_port,
