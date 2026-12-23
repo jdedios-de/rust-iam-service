@@ -25,9 +25,9 @@ The original startup path used the API pool to run migrations with the Compose P
 
 **Residual impact:** a compromised API process can still affect identity, credential, session, membership, invitation, and outbox data. The split removes schema ownership and direct control over platform-admin grants, role-permission mappings, migration metadata, and audit rows from the runtime role. The separate migration and operator credentials remain high-value deployment secrets.
 
-**Validation required:** run `docker compose config`; start from a clean test volume and confirm role creation, migrations, and API startup; then validate the upgrade path against a copy of an existing volume without deleting it. Confirm the runtime role cannot alter platform-admin grants, role-permission mappings, migration metadata, or audit rows, and confirm the operator binary works with `iam_operator` only.
+**Validation required outside CI:** start from a clean test volume and confirm Compose role creation, migrations, and API startup; then validate the upgrade path against a copy of an existing volume without deleting it. Confirm the offline operator binary completes bootstrap/grant/revoke and failed-outbox retry operations with `iam_operator` only. CI now covers the migration path under a non-superuser owner and verifies the actual runtime/operator privilege boundaries, but it does not replace a Compose fresh-volume run or a copied existing-volume upgrade rehearsal.
 
-**Status:** implementation added in PR #46; not considered closed until those checks and CI pass. Do not deploy until the existing-volume upgrade path is verified.
+**Status:** automated least-privilege checks added in PR #46; local Compose fresh-volume and existing-volume upgrade validation remain required before deployment.
 
 ### MEDIUM — Authentication and invitation limits are IP-only
 
