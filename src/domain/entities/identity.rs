@@ -11,6 +11,7 @@ pub struct Identity {
     user_id: UserId,
     email: EmailAddress,
     status: IdentityStatus,
+    auth_version: i64,
     created_at: DateTime<Utc>,
     updated_at: DateTime<Utc>,
 }
@@ -24,6 +25,7 @@ impl Identity {
             user_id,
             email,
             status: IdentityStatus::Active,
+            auth_version: 1,
             created_at: now,
             updated_at: now,
         }
@@ -42,9 +44,34 @@ impl Identity {
             user_id,
             email,
             status,
+            auth_version: 1,
             created_at,
             updated_at,
         }
+    }
+
+    pub fn from_persistence_with_auth_version(
+        id: IdentityId,
+        user_id: UserId,
+        email: EmailAddress,
+        status: IdentityStatus,
+        auth_version: i64,
+        created_at: DateTime<Utc>,
+        updated_at: DateTime<Utc>,
+    ) -> Self {
+        Self {
+            id,
+            user_id,
+            email,
+            status,
+            auth_version,
+            created_at,
+            updated_at,
+        }
+    }
+
+    pub fn auth_version(&self) -> i64 {
+        self.auth_version
     }
 
     pub fn id(&self) -> IdentityId {
