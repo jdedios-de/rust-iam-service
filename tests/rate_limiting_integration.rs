@@ -46,6 +46,7 @@ impl AuthRateLimiter for TestRateLimiter {
             AuthRateLimitScope::Registration => "registration",
             AuthRateLimitScope::PasswordChange => "password_change",
             AuthRateLimitScope::InvitationAcceptance => "invitation_acceptance",
+            AuthRateLimitScope::InvitationCreation => "invitation_creation",
         };
 
         let mut requests = self.requests.lock().unwrap();
