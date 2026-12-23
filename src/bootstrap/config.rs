@@ -158,6 +158,7 @@ pub(crate) fn is_secure_invitation_url(value: &str) -> bool {
     }
     !is_ipv6 && scheme.eq_ignore_ascii_case("http") && host.eq_ignore_ascii_case("localhost")
 }
+
 pub(crate) fn validate_jwt_secret(secret: &str) -> Result<(), &'static str> {
     if secret.as_bytes().len() < 32 {
         return Err("JWT_SECRET must be at least 32 bytes; use a cryptographically random secret");
