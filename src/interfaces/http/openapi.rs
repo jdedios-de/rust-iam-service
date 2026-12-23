@@ -15,6 +15,11 @@ use crate::interfaces::http::routes::{
         __path_verify_token, ApiError,
     },
     identity::{__path_get_self_identity, SelfIdentityError, SelfIdentityResponse},
+    directory::{
+        __path_get_tenant_identity, __path_list_tenant_identities, __path_list_tenant_memberships,
+        TenantDirectoryApiError, TenantIdentityListResponse, TenantIdentityResponse,
+        TenantMembershipListResponse, TenantMembershipResponse,
+    },
     invitations::{
         __path_accept_invitation, __path_create_invitation, __path_list_invitations, __path_revoke_invitation,
         AcceptInvitationRequest, CreateInvitationRequest, InvitationAcceptedResponse,
@@ -36,6 +41,9 @@ use crate::interfaces::http::routes::{
         update_membership_status,
         get_self_identity,
         list_tenant_roles,
+        list_tenant_identities,
+        get_tenant_identity,
+        list_tenant_memberships,
         create_invitation,
         list_invitations,
         revoke_invitation,
@@ -66,7 +74,12 @@ use crate::interfaces::http::routes::{
             InvitationApiError,
             InvitationCreatedResponse,
             InvitationListItem,
-            InvitationListResponse
+            InvitationListResponse,
+            TenantDirectoryApiError,
+            TenantIdentityListResponse,
+            TenantIdentityResponse,
+            TenantMembershipListResponse,
+            TenantMembershipResponse
         )
     ),
     tags(
