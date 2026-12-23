@@ -10,7 +10,7 @@ COPY src ./src
 COPY migrations ./migrations
 
 # Compile the application
-RUN cargo build --release
+RUN cargo build --release --bins
 
 # Runtime image
 FROM debian:bookworm-slim
@@ -25,6 +25,7 @@ RUN apt-get update && \
 WORKDIR /app
 
 COPY --from=builder --chown=10001:10001 /app/target/release/rust-iam-service /app/rust-iam-service
+COPY --from=builder --chown=10001:10001 /app/target/release/iam_migrate /app/iam_migrate
 COPY --from=builder --chown=10001:10001 /app/migrations ./migrations
 
 USER 10001:10001
