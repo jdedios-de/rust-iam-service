@@ -1609,13 +1609,13 @@ async fn tenant_admin_cannot_suspend_themselves_or_another_admin_membership() {
     assert!(statuses.iter().all(|status| status == "active"));
 }
 
-
 #[tokio::test]
 async fn password_change_rolls_back_when_refresh_token_revocation_fails() {
     let (state, database) = build_test_app_state().await;
     let change_password = state.change_password.clone();
     let rate_limiter: Arc<dyn AuthRateLimiter> = Arc::new(AllowAllRateLimiter);
-    let client_ip_config = build_client_ip_config(&[]).expect("valid test client IP configuration");
+    let client_ip_config =
+        build_client_ip_config(&[]).expect("valid test client IP configuration");
     let client = Client::tracked(build_rocket(
         state,
         rate_limiter,
@@ -1653,8 +1653,9 @@ async fn password_change_rolls_back_when_refresh_token_revocation_fails() {
     let authenticated_identity_id =
         Uuid::parse_str(login_body["identity_id"].as_str().unwrap()).unwrap();
 
-    let original_hash: String =
-        sqlx::query_scalar("SELECT password_hash FROM password_credentials WHERE identity_id = $1")
+    let original_hash: String = sqlx::query_scalar(
+        "SELECT password_hash FROM password_credentials WHERE identity_id = $1",
+    )
             .bind(authenticated_identity_id)
             .fetch_one(&database)
             .await
@@ -1707,8 +1708,9 @@ async fn password_change_rolls_back_when_refresh_token_revocation_fails() {
         Err(ChangePasswordError::ServiceUnavailable)
     ));
 
-    let stored_hash: String =
-        sqlx::query_scalar("SELECT password_hash FROM password_credentials WHERE identity_id = $1")
+    let stored_hash: String = sqlx::query_scalar(
+        "SELECT password_hash FROM password_credentials WHERE identity_id = $1",
+    )
             .bind(authenticated_identity_id)
             .fetch_one(&database)
             .await
