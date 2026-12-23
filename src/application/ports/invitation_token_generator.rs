@@ -14,7 +14,10 @@ pub struct GeneratedInvitationToken {
 
 impl GeneratedInvitationToken {
     pub fn new(raw_token: String, token_hash: Vec<u8>) -> Self {
-        Self { raw_token, token_hash }
+        Self {
+            raw_token,
+            token_hash,
+        }
     }
 
     pub fn raw_token(&self) -> &str {
