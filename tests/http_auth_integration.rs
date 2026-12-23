@@ -1455,6 +1455,7 @@ async fn invitation_acceptance_requires_authentication_and_rejects_unknown_token
 
     let unknown_token = client
         .post("/api/v1/invitations/accept")
+        .remote(TEST_REMOTE)
         .header(Header::new("Authorization", format!("Bearer {token}")))
         .header(ContentType::JSON)
         .body(json!({"token": "a".repeat(64)}).to_string())
