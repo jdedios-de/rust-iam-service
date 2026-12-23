@@ -47,6 +47,9 @@ where
 
     /// Runs continuously until the owning Tokio runtime shuts down.
     pub async fn run(self) {
+        if let Err(OutboxWorkerError::Persistence) = self.refresh_metrics().await {
+            warn!("could not initialize email outbox metrics");
+        }
         let mut last_metrics_refresh = Instant::now();
         let mut last_retention_cleanup = Instant::now();
         loop {
