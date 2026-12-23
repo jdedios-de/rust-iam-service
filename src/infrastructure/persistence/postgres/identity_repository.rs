@@ -43,6 +43,9 @@ fn map_row(row: sqlx::postgres::PgRow) -> Result<Identity, IdentityRepositoryErr
     let status_value: String = row
         .try_get("status")
         .map_err(|_| IdentityRepositoryError::Persistence)?;
+    let auth_version: i64 = row
+        .try_get("auth_version")
+        .map_err(|_| IdentityRepositoryError::Persistence)?;
     let created_at: chrono::DateTime<chrono::Utc> = row
         .try_get("created_at")
         .map_err(|_| IdentityRepositoryError::Persistence)?;
@@ -54,11 +57,12 @@ fn map_row(row: sqlx::postgres::PgRow) -> Result<Identity, IdentityRepositoryErr
 
     let status = map_status(&status_value)?;
 
-    Ok(Identity::from_persistence(
+    Ok(Identity::from_persistence_with_auth_version(
         IdentityId::new(id),
         UserId::new(user_id),
         email,
         status,
+        auth_version,
         created_at,
         updated_at,
     ))
@@ -70,8 +74,8 @@ impl IdentityRepository for PostgresIdentityRepository {
         sqlx::query(
             r#"
             INSERT INTO identities
-                (id, user_id, email, status, created_at, updated_at)
-            VALUES ($1, $2, $3, $4, $5, $6)
+                (id, user_id, email, status, auth_version, created_at, updated_at)
+            VALUES ($1, $2, $3, $4, $5, $6, $7)
             "#,
         )
         .bind(identity.id().as_uuid())
@@ -82,6 +86,7 @@ impl IdentityRepository for PostgresIdentityRepository {
             IdentityStatus::Locked => "locked",
             IdentityStatus::Disabled => "disabled",
         })
+        .bind(identity.auth_version())
         .bind(identity.created_at())
         .bind(identity.updated_at())
         .execute(&self.pool)
@@ -107,7 +112,7 @@ impl IdentityRepository for PostgresIdentityRepository {
         id: &IdentityId,
     ) -> Result<Option<Identity>, IdentityRepositoryError> {
         let row = sqlx::query(
-            "SELECT id, user_id, email, status, created_at, updated_at FROM identities WHERE id = $1"
+            "SELECT id, user_id, email, status, auth_version, created_at, updated_at FROM identities WHERE id = $1"
         )
         .bind(id.as_uuid())
         .fetch_optional(&self.pool)
