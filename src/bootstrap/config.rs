@@ -74,7 +74,7 @@ impl AppConfig {
             return Err("Invitation encryption key and URL base are required when email delivery is enabled".into());
         }
         if let Some(url) = invitation_url_base.as_deref()
-            && !(url.starts_with("https://") || url.starts_with("http://localhost"))
+            && !is_secure_invitation_url(url)
         {
             return Err(
                 "INVITATION_URL_BASE must use HTTPS (HTTP is allowed only for localhost)".into(),
@@ -106,6 +106,35 @@ fn optional_env(name: &str) -> Option<String> {
         .filter(|value| !value.trim().is_empty())
 }
 
+
+fn is_secure_invitation_url(value: &str) -> bool {
+    let Some((scheme, remainder)) = value.split_once("://") else {
+        return false;
+    };
+    let authority = remainder.split(['/', '?', '#']).next().unwrap_or_default();
+    if authority.is_empty()
+        || authority.contains('@')
+        || authority.bytes().any(|byte| byte.is_ascii_whitespace() || byte == b'\\')
+    {
+        return false;
+    }
+
+    if scheme.eq_ignore_ascii_case("https") {
+        return true;
+    }
+    if !scheme.eq_ignore_ascii_case("http") {
+        return false;
+    }
+
+    let host_port = authority;
+    let host = if let Some(bracketed) = host_port.strip_prefix('[') {
+        bracketed.split(']').next().unwrap_or_default()
+    } else {
+        host_port.split(':').next().unwrap_or_default()
+    };
+    host.eq_ignore_ascii_case("localhost")
+}
+
 pub(crate) fn validate_jwt_secret(secret: &str) -> Result<(), &'static str> {
     if secret.as_bytes().len() < 32 {
         return Err("JWT_SECRET must be at least 32 bytes; use a cryptographically random secret");
@@ -115,7 +144,35 @@ pub(crate) fn validate_jwt_secret(secret: &str) -> Result<(), &'static str> {
 
 #[cfg(test)]
 mod tests {
-    use super::validate_jwt_secret;
+    use super::{is_secure_invitation_url, validate_jwt_secret};
+
+
+    #[test]
+    fn only_allows_http_for_the_exact_localhost_host() {
+        assert!(is_secure_invitation_url(
+            "http://localhost:3000/invitations"
+        ));
+        assert!(!is_secure_invitation_url(
+            "http://localhost.attacker.example/invitations"
+        ));
+        assert!(!is_secure_invitation_url(
+            "http://localhost@attacker.example/invitations"
+        ));
+        assert!(!is_secure_invitation_url(
+            "http://127.0.0.1:3000/invitations"
+        ));
+    }
+
+    #[test]
+    fn requires_a_valid_https_authority_for_remote_invitation_urls() {
+        assert!(is_secure_invitation_url(
+            "https://iam.example.com/invitations"
+        ));
+        assert!(!is_secure_invitation_url("https:///invitations"));
+        assert!(!is_secure_invitation_url(
+            "ftp://localhost/invitations"
+        ));
+    }
 
     #[test]
     fn rejects_jwt_secrets_shorter_than_32_bytes() {
