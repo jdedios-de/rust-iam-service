@@ -736,6 +736,37 @@ async fn http_authentication_flow_works() {
         .await
     );
 
+    // The successful password change invalidates every previously issued access token.
+    // Log in with the new password so the following request reaches the password check.
+    let failed_password_login_response = client
+        .post("/api/v1/auth/login")
+        .remote(TEST_REMOTE)
+        .header(ContentType::JSON)
+        .body(
+            json!({
+                "email": email,
+                "password": new_password
+            })
+            .to_string(),
+        )
+        .dispatch()
+        .await;
+    assert_eq!(
+        failed_password_login_response.status(),
+        Status::Ok,
+        "Login with the changed password should succeed"
+    );
+    let failed_password_login_body: Value = serde_json::from_str(
+        &failed_password_login_response
+            .into_string()
+            .await
+            .expect("Missing login response after password change"),
+    )
+    .expect("Invalid login JSON after password change");
+    let failed_password_change_access_token = failed_password_login_body["access_token"]
+        .as_str()
+        .expect("Fresh access token should exist after password change");
+
     // A failed password change is also audited without storing either password.
     let failed_password_change_request_id = format!("password-change-failed-{}", Uuid::new_v4());
     let failed_password_change_response = client
@@ -748,7 +779,7 @@ async fn http_authentication_flow_works() {
         .header(ContentType::JSON)
         .header(Header::new(
             "Authorization",
-            format!("Bearer {}", password_change_access_token),
+            format!("Bearer {}", failed_password_change_access_token),
         ))
         .body(
             json!({
