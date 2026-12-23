@@ -30,7 +30,6 @@ impl PasswordCredentialRepository for FakeCredentialRepository {
     async fn save(
         &self,
         _credential: &PasswordCredential,
-        _expected_auth_version: i64,
     ) -> Result<(), PasswordCredentialRepositoryError> {
         Ok(())
     }
@@ -162,6 +161,7 @@ async fn change_password_updates_hash_and_revokes_refresh_tokens() {
             identity_id: identity_id.as_uuid(),
             current_password: "correct-current-password".to_string(),
             new_password: "new-secure-password".to_string(),
+            expected_auth_version: 1,
         })
         .await;
 
@@ -189,6 +189,7 @@ async fn failed_atomic_password_change_keeps_old_password_and_sessions() {
             identity_id: identity_id.as_uuid(),
             current_password: "correct-current-password".to_string(),
             new_password: "new-secure-password".to_string(),
+            expected_auth_version: 1,
         })
         .await;
 
