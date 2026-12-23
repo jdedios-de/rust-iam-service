@@ -5,6 +5,14 @@ pub struct AppConfig {
     pub jwt_expiration_minutes: i64,
     pub redis_url: String,
     pub trusted_proxy_cidrs: Vec<String>,
+    pub invitation_payload_encryption_key: Option<String>,
+    pub invitation_url_base: Option<String>,
+    pub brevo_smtp_host: Option<String>,
+    pub brevo_smtp_port: Option<u16>,
+    pub brevo_smtp_username: Option<String>,
+    pub brevo_smtp_password: Option<String>,
+    pub brevo_sender_email: Option<String>,
+    pub email_outbox_max_attempts: i32,
 }
 
 impl AppConfig {
@@ -31,6 +39,37 @@ impl AppConfig {
             .map(str::to_string)
             .collect();
 
+        let invitation_payload_encryption_key = optional_env("INVITATION_PAYLOAD_ENCRYPTION_KEY");
+        let invitation_url_base = optional_env("INVITATION_URL_BASE");
+        let brevo_smtp_host = optional_env("BREVO_SMTP_HOST");
+        let brevo_smtp_port = std::env::var("BREVO_SMTP_PORT").ok().map(|v| v.parse()).transpose()?;
+        let brevo_smtp_username = optional_env("BREVO_SMTP_USERNAME");
+        let brevo_smtp_password = optional_env("BREVO_SMTP_PASSWORD");
+        let brevo_sender_email = optional_env("BREVO_SENDER_EMAIL");
+        let email_outbox_max_attempts = std::env::var("EMAIL_OUTBOX_MAX_ATTEMPTS")
+            .unwrap_or_else(|_| "8".to_owned()).parse::<i32>()?;
+        if email_outbox_max_attempts < 1 {
+            return Err("EMAIL_OUTBOX_MAX_ATTEMPTS must be at least 1".into());
+        }
+        let smtp_values = [
+            brevo_smtp_host.is_some(),
+            brevo_smtp_port.is_some(),
+            brevo_smtp_username.is_some(),
+            brevo_smtp_password.is_some(),
+            brevo_sender_email.is_some(),
+        ];
+        if smtp_values.iter().any(|value| *value) && smtp_values.iter().any(|value| !*value) {
+            return Err("Brevo SMTP configuration must be supplied completely".into());
+        }
+        if smtp_values[0] && (invitation_payload_encryption_key.is_none() || invitation_url_base.is_none()) {
+            return Err("Invitation encryption key and URL base are required when email delivery is enabled".into());
+        }
+        if let Some(url) = invitation_url_base.as_deref() {
+            if !(url.starts_with("https://") || url.starts_with("http://localhost")) {
+                return Err("INVITATION_URL_BASE must use HTTPS (HTTP is allowed only for localhost)".into());
+            }
+        }
+
         Ok(Self {
             database_url,
             jwt_secret,
@@ -38,6 +77,18 @@ impl AppConfig {
             jwt_expiration_minutes,
             redis_url,
             trusted_proxy_cidrs,
+            invitation_payload_encryption_key,
+            invitation_url_base,
+            brevo_smtp_host,
+            brevo_smtp_port,
+            brevo_smtp_username,
+            brevo_smtp_password,
+            brevo_sender_email,
+            email_outbox_max_attempts,
         })
     }
+}
+
+fn optional_env(name: &str) -> Option<String> {
+    std::env::var(name).ok().filter(|value| !value.trim().is_empty())
 }
