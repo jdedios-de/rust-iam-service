@@ -59,6 +59,7 @@ impl AuthorizationRepository for PostgresAuthorizationRepository {
         &self,
         identity_id: &IdentityId,
         organization_id: &OrganizationId,
+        auth_version: i64,
     ) -> Result<Option<AuthorizationPrincipal>, AuthorizationRepositoryError> {
         let rows = sqlx::query(
             r#"SELECT r.code AS role_code, p.code AS permission_code
@@ -75,6 +76,7 @@ impl AuthorizationRepository for PostgresAuthorizationRepository {
                JOIN permissions p ON p.id = rp.permission_id
                WHERE i.id = $1
                  AND i.status = 'active'
+                 AND i.auth_version = $3
                  AND io.status = 'active'
                  AND o.status = 'active'
                  AND p.scope = 'tenant'
@@ -82,6 +84,7 @@ impl AuthorizationRepository for PostgresAuthorizationRepository {
         )
         .bind(identity_id.as_uuid())
         .bind(organization_id.as_uuid())
+        .bind(auth_version)
         .fetch_all(&self.pool)
         .await
         .map_err(|_| AuthorizationRepositoryError::Persistence)?;
