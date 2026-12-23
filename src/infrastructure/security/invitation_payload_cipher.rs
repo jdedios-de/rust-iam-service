@@ -30,7 +30,11 @@ impl InvitationPayloadCipher {
             return Err(PayloadCipherError::InvalidKey);
         }
         let mut bytes = [0u8; 32];
-        for (index, pair) in value.as_bytes().chunks_exact(2).enumerate() {
+        let (pairs, remainder) = value.as_bytes().as_chunks::<2>();
+        if !remainder.is_empty() {
+            return Err(PayloadCipherError::InvalidKey);
+        }
+        for (index, pair) in pairs.iter().enumerate() {
             let high = hex_nibble(pair[0]).ok_or(PayloadCipherError::InvalidKey)?;
             let low = hex_nibble(pair[1]).ok_or(PayloadCipherError::InvalidKey)?;
             bytes[index] = (high << 4) | low;
@@ -86,6 +90,27 @@ fn hex_nibble(value: u8) -> Option<u8> {
     }
 }
 
+
+
+#[async_trait::async_trait]
+impl crate::application::ports::payload_encryptor::PayloadEncryptor for InvitationPayloadCipher {
+    async fn encrypt(
+        &self,
+        plaintext: &[u8],
+    ) -> Result<Vec<u8>, crate::application::ports::payload_encryptor::PayloadEncryptionError> {
+        InvitationPayloadCipher::encrypt(self, plaintext)
+            .map_err(|_| crate::application::ports::payload_encryptor::PayloadEncryptionError)
+    }
+
+    async fn decrypt(
+        &self,
+        ciphertext: &[u8],
+    ) -> Result<Vec<u8>, crate::application::ports::payload_encryptor::PayloadEncryptionError> {
+        InvitationPayloadCipher::decrypt(self, ciphertext)
+            .map_err(|_| crate::application::ports::payload_encryptor::PayloadEncryptionError)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -128,24 +153,5 @@ mod tests {
             InvitationPayloadCipher::from_hex_key("not-a-key"),
             Err(PayloadCipherError::InvalidKey)
         ));
-    }
-}
-
-#[async_trait::async_trait]
-impl crate::application::ports::payload_encryptor::PayloadEncryptor for InvitationPayloadCipher {
-    async fn encrypt(
-        &self,
-        plaintext: &[u8],
-    ) -> Result<Vec<u8>, crate::application::ports::payload_encryptor::PayloadEncryptionError> {
-        InvitationPayloadCipher::encrypt(self, plaintext)
-            .map_err(|_| crate::application::ports::payload_encryptor::PayloadEncryptionError)
-    }
-
-    async fn decrypt(
-        &self,
-        ciphertext: &[u8],
-    ) -> Result<Vec<u8>, crate::application::ports::payload_encryptor::PayloadEncryptionError> {
-        InvitationPayloadCipher::decrypt(self, ciphertext)
-            .map_err(|_| crate::application::ports::payload_encryptor::PayloadEncryptionError)
     }
 }
