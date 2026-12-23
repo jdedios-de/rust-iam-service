@@ -14,6 +14,8 @@ use crate::interfaces::http::routes::{
         __path_change_password, __path_login, __path_logout, __path_refresh, __path_register,
         __path_verify_token, ApiError,
     },
+    identity::{__path_get_self_identity, SelfIdentityError, SelfIdentityResponse},
+    roles::{__path_list_tenant_roles, RoleListError, RoleListResponse, RoleSummary},
 };
 
 #[derive(OpenApi)]
@@ -26,7 +28,9 @@ use crate::interfaces::http::routes::{
         logout,
         change_password,
         update_identity_status,
-        update_membership_status
+        update_membership_status,
+        get_self_identity,
+        list_tenant_roles
     ),
     components(
         schemas(
@@ -41,12 +45,18 @@ use crate::interfaces::http::routes::{
             ApiError,
             AdministrationError,
             IdentityStatusUpdateRequest,
-            MembershipStatusUpdateRequest
+            MembershipStatusUpdateRequest,
+            SelfIdentityError,
+            SelfIdentityResponse,
+            RoleListError,
+            RoleListResponse,
+            RoleSummary
         )
     ),
     tags(
         (name = "Authentication", description = "IAM authentication and token management"),
-        (name = "Tenant administration", description = "Permission-protected tenant identity and membership administration")
+        (name = "Tenant administration", description = "Permission-protected tenant identity and membership administration"),
+        (name = "Identity", description = "Authenticated identity self-service")
     ),
     modifiers(&SecurityAddon)
 )]
