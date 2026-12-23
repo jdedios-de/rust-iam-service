@@ -1,4 +1,4 @@
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use sqlx::PgPool;
 use tokio::time::sleep;
@@ -47,16 +47,89 @@ where
 
     /// Runs continuously until the owning Tokio runtime shuts down.
     pub async fn run(self) {
+        let mut last_metrics_refresh = Instant::now();
+        let mut last_retention_cleanup = Instant::now();
         loop {
-            match self.process_one().await {
-                Ok(true) => {}
-                Ok(false) => sleep(Duration::from_secs(1)).await,
+            let worked = match self.process_one().await {
+                Ok(worked) => worked,
                 Err(OutboxWorkerError::Persistence) => {
                     error!("email outbox worker encountered a persistence error");
-                    sleep(Duration::from_secs(2)).await;
+                    false
                 }
+            };
+
+            if last_metrics_refresh.elapsed() >= Duration::from_secs(30) {
+                if let Err(OutboxWorkerError::Persistence) = self.refresh_metrics().await {
+                    warn!("could not refresh email outbox metrics");
+                }
+                last_metrics_refresh = Instant::now();
+            }
+
+            if last_retention_cleanup.elapsed() >= Duration::from_secs(24 * 60 * 60) {
+                if let Err(OutboxWorkerError::Persistence) = self.cleanup_retained_messages().await {
+                    warn!("email outbox retention cleanup failed");
+                }
+                last_retention_cleanup = Instant::now();
+            }
+
+            if !worked {
+                sleep(Duration::from_secs(1)).await;
             }
         }
+    }
+
+    async fn refresh_metrics(&self) -> Result<(), OutboxWorkerError> {
+        let states: Vec<(String, i64)> = sqlx::query_as(
+            "SELECT status, COUNT(*)::bigint FROM email_outbox GROUP BY status",
+        )
+        .fetch_all(&self.pool)
+        .await
+        .map_err(|_| OutboxWorkerError::Persistence)?;
+        let count = |state: &str| {
+            states
+                .iter()
+                .find(|(name, _)| name == state)
+                .map(|(_, value)| *value)
+                .unwrap_or(0)
+        };
+        let oldest_pending_age: i64 = sqlx::query_scalar(
+            r#"SELECT COALESCE(
+                   EXTRACT(EPOCH FROM (NOW() - MIN(created_at)))::bigint,
+                   0
+               )
+               FROM email_outbox
+               WHERE status = 'pending'"#,
+        )
+        .fetch_one(&self.pool)
+        .await
+        .map_err(|_| OutboxWorkerError::Persistence)?;
+
+        crate::interfaces::http::metrics::set_email_outbox_snapshot(
+            count("pending"),
+            count("processing"),
+            count("sent"),
+            count("failed"),
+            oldest_pending_age,
+        );
+        Ok(())
+    }
+
+    async fn cleanup_retained_messages(&self) -> Result<(), OutboxWorkerError> {
+        let result = sqlx::query(
+            r#"DELETE FROM email_outbox
+               WHERE (status = 'sent' AND sent_at < NOW() - INTERVAL '30 days')
+                  OR (status = 'failed' AND updated_at < NOW() - INTERVAL '90 days')"#,
+        )
+        .execute(&self.pool)
+        .await
+        .map_err(|_| OutboxWorkerError::Persistence)?;
+        if result.rows_affected() > 0 {
+            tracing::info!(
+                deleted_messages = result.rows_affected(),
+                "email outbox retention cleanup completed"
+            );
+        }
+        Ok(())
     }
 
     async fn process_one(&self) -> Result<bool, OutboxWorkerError> {
@@ -128,15 +201,20 @@ where
         };
         // Do not log the message, recipient, body, or invitation token.
         match self.delivery.send(message).await {
-            Ok(()) => self.mark_sent(claimed.id).await?,
+            Ok(()) => {
+                self.mark_sent(claimed.id).await?;
+                crate::interfaces::http::metrics::record_email_outbox_delivery("success");
+            },
             Err(EmailDeliveryError::Permanent) => {
                 self.mark_failed(claimed.id, "provider_permanent_rejection")
-                    .await?
+                    .await?;
+                crate::interfaces::http::metrics::record_email_outbox_delivery("permanent_failure");
             }
             Err(EmailDeliveryError::Transient) => {
                 if claimed.attempt_count >= self.max_attempts {
                     self.mark_failed(claimed.id, "max_attempts_exceeded")
                         .await?;
+                    crate::interfaces::http::metrics::record_email_outbox_delivery("transient_failure");
                 } else {
                     let delay = retry_delay_seconds(claimed.attempt_count);
                     sqlx::query(
@@ -156,6 +234,7 @@ where
                     .execute(&self.pool)
                     .await
                     .map_err(|_| OutboxWorkerError::Persistence)?;
+                    crate::interfaces::http::metrics::record_email_outbox_delivery("transient_failure");
                     warn!(outbox_id = %claimed.id, attempt = claimed.attempt_count, "email delivery will be retried");
                 }
             }
