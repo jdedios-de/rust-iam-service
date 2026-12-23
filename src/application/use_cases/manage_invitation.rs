@@ -33,25 +33,24 @@ pub enum ManageInvitationError {
     AlreadyPending,
 }
 
-pub struct ManageInvitation<R, G, L: ?Sized, C> {
+pub struct ManageInvitation<R, G, C> {
     repository: R,
     token_generator: G,
-    rate_limiter: Arc<L>,
+    rate_limiter: Arc<dyn AuthRateLimiter>,
     payload_encryptor: C,
     invitation_url_base: String,
 }
 
-impl<R, G, L, C> ManageInvitation<R, G, L, C>
+impl<R, G, C> ManageInvitation<R, G, C>
 where
     R: InvitationRepository,
     G: InvitationTokenGenerator,
-    L: AuthRateLimiter + ?Sized,
     C: PayloadEncryptor,
 {
     pub fn new(
         repository: R,
         token_generator: G,
-        rate_limiter: Arc<L>,
+        rate_limiter: Arc<dyn AuthRateLimiter>,
         payload_encryptor: C,
         invitation_url_base: String,
     ) -> Self {
