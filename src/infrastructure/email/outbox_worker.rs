@@ -192,6 +192,21 @@ where
             }
         };
 
+        // Renew and validate ownership immediately before delivery. If this
+        // worker's lease expired or another worker reclaimed the row, do not send.
+        let claim_valid: Option<bool> = sqlx::query_scalar(
+            "UPDATE email_outbox SET locked_until = NOW() + make_interval(secs => $3::double precision), updated_at = NOW() WHERE id = $1 AND status = 'processing' AND lock_token = $2 AND locked_until > NOW() RETURNING TRUE",
+        )
+        .bind(claimed.id)
+        .bind(claimed.claim_token)
+        .bind(LOCK_SECONDS)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(|_| OutboxWorkerError::Persistence)?;
+        if claim_valid != Some(true) {
+            return Ok(true);
+        }
+
         // This last database check narrows the revocation race immediately
         // before SMTP. Acceptance independently rejects revoked/expired tokens.
         let invitation_active: bool = sqlx::query_scalar(
@@ -200,7 +215,7 @@ where
                 FROM email_outbox o
                 JOIN invitations i ON i.id = o.invitation_id
                 WHERE o.id = $1 AND o.status = 'processing'
-                  AND o.lock_token = $2
+                  AND o.lock_token = $2 AND o.locked_until > NOW()
                   AND i.status = 'pending' AND i.expires_at > NOW()
             )"#,
         )
@@ -215,8 +230,8 @@ where
         }
 
         let heartbeat = self.start_lease_heartbeat(claimed.id, claimed.claim_token);
-        // SMTP connect and individual socket operations have shorter deadlines;
-        // this outer deadline bounds the complete delivery attempt.
+        // SMTP DNS, connect, individual socket operations, and the complete
+        // socket session are bounded by the SMTP adapter.
         let delivery_result = self.delivery.send(message).await;
         heartbeat.abort();
 
