@@ -12,7 +12,9 @@ pub struct PostgresInvitationRepository {
 }
 
 impl PostgresInvitationRepository {
-    pub fn new(pool: PgPool) -> Self { Self { pool } }
+    pub fn new(pool: PgPool) -> Self {
+        Self { pool }
+    }
 }
 
 async fn authorize_invitation_admin(
@@ -51,7 +53,11 @@ async fn authorize_invitation_admin(
     .fetch_one(&mut **tx)
     .await
     .map_err(|_| InvitationRepositoryError::Persistence)?;
-    if allowed { Ok(()) } else { Err(InvitationRepositoryError::Forbidden) }
+    if allowed {
+        Ok(())
+    } else {
+        Err(InvitationRepositoryError::Forbidden)
+    }
 }
 
 async fn audit(
@@ -82,13 +88,18 @@ impl InvitationRepository for PostgresInvitationRepository {
         if invitation.token_hash.len() != 32 {
             return Err(InvitationRepositoryError::Persistence);
         }
-        let mut tx = self.pool.begin().await.map_err(|_| InvitationRepositoryError::Persistence)?;
+        let mut tx = self
+            .pool
+            .begin()
+            .await
+            .map_err(|_| InvitationRepositoryError::Persistence)?;
         authorize_invitation_admin(
             &mut tx,
             invitation.actor_id.as_uuid(),
             invitation.organization_id.as_uuid(),
             "invitation:create",
-        ).await?;
+        )
+        .await?;
 
         let inserted = sqlx::query(
             r#"INSERT INTO invitations
@@ -116,8 +127,11 @@ impl InvitationRepository for PostgresInvitationRepository {
             invitation.id,
             invitation.organization_id.as_uuid(),
             invitation.request_id,
-        ).await?;
-        tx.commit().await.map_err(|_| InvitationRepositoryError::Persistence)
+        )
+        .await?;
+        tx.commit()
+            .await
+            .map_err(|_| InvitationRepositoryError::Persistence)
     }
 
     async fn revoke(
@@ -129,8 +143,12 @@ impl InvitationRepository for PostgresInvitationRepository {
     ) -> Result<(), InvitationRepositoryError> {
         let mut tx = self.pool.begin().await.map_err(|_| InvitationRepositoryError::Persistence)?;
         authorize_invitation_admin(
-            &mut tx, actor_id.as_uuid(), organization_id.as_uuid(), "invitation:revoke",
-        ).await?;
+            &mut tx,
+            actor_id.as_uuid(),
+            organization_id.as_uuid(),
+            "invitation:revoke",
+        )
+        .await?;
         let result = sqlx::query(
             r#"UPDATE invitations
                SET status = 'revoked', revoked_by = $3, revoked_at = NOW()
@@ -146,9 +164,18 @@ impl InvitationRepository for PostgresInvitationRepository {
         if result.rows_affected() != 1 {
             return Err(InvitationRepositoryError::NotFoundOrInvalid);
         }
-        audit(&mut tx, "invitation.revoked", actor_id.as_uuid(), invitation_id,
-            organization_id.as_uuid(), request_id).await?;
-        tx.commit().await.map_err(|_| InvitationRepositoryError::Persistence)
+        audit(
+            &mut tx,
+            "invitation.revoked",
+            actor_id.as_uuid(),
+            invitation_id,
+            organization_id.as_uuid(),
+            request_id,
+        )
+        .await?;
+        tx.commit()
+            .await
+            .map_err(|_| InvitationRepositoryError::Persistence)
     }
 
     async fn accept(
@@ -184,20 +211,21 @@ impl InvitationRepository for PostgresInvitationRepository {
             return Err(InvitationRepositoryError::NotFoundOrInvalid);
         }
 
-        let expires_at: chrono::DateTime<chrono::Utc> = sqlx::query_scalar(
-            "SELECT expires_at FROM invitations WHERE id = $1",
-        )
-        .bind(invitation_id)
-        .fetch_one(&mut *tx)
-        .await
-        .map_err(|_| InvitationRepositoryError::Persistence)?;
+        let expires_at: chrono::DateTime<chrono::Utc> =
+            sqlx::query_scalar("SELECT expires_at FROM invitations WHERE id = $1")
+                .bind(invitation_id)
+                .fetch_one(&mut *tx)
+                .await
+                .map_err(|_| InvitationRepositoryError::Persistence)?;
         if expires_at <= chrono::Utc::now() {
             sqlx::query("UPDATE invitations SET status = 'expired' WHERE id = $1")
                 .bind(invitation_id)
                 .execute(&mut *tx)
                 .await
                 .map_err(|_| InvitationRepositoryError::Persistence)?;
-            tx.commit().await.map_err(|_| InvitationRepositoryError::Persistence)?;
+            tx.commit()
+                .await
+                .map_err(|_| InvitationRepositoryError::Persistence)?;
             return Err(InvitationRepositoryError::NotFoundOrInvalid);
         }
 
@@ -278,9 +306,18 @@ impl InvitationRepository for PostgresInvitationRepository {
         .execute(&mut *tx)
         .await
         .map_err(|_| InvitationRepositoryError::Persistence)?;
-        audit(&mut tx, "invitation.accepted", identity_id.as_uuid(), identity_id.as_uuid(),
-            organization_uuid, request_id).await?;
-        tx.commit().await.map_err(|_| InvitationRepositoryError::Persistence)?;
+        audit(
+            &mut tx,
+            "invitation.accepted",
+            identity_id.as_uuid(),
+            identity_id.as_uuid(),
+            organization_uuid,
+            request_id,
+        )
+        .await?;
+        tx.commit()
+            .await
+            .map_err(|_| InvitationRepositoryError::Persistence)?;
         Ok(OrganizationId::new(organization_uuid))
     }
 }
