@@ -1,468 +1,234 @@
-# Authorization and RBAC Design
+# Authorization and RBAC: design and implementation
 
-**Status:** Proposed v1 design — not implemented  
-**Scope:** Tenant-aware authorization, organization membership, invitations, and invitation email delivery  
-**Last reviewed against:** `main` after PR #30
+**Status:** v1 foundation implemented (Tasks 1–9); production hardening and selected capabilities remain future work.  
+**Implementation baseline:** main, including PRs #32–#43.  
+**Scope:** tenant-aware authorization, organization membership, invitations, email delivery, platform administration, and protected HTTP routes.
 
-This document records the agreed v1 design for authorization in the Rust IAM service. It is a design specification only. It does not add migrations, application code, HTTP routes, configuration, or runtime behavior.
+This document records the approved architecture and the implementation state. It is not a claim that every originally proposed capability is exposed over HTTP. The code, migrations, tests, and [Protected API v1](protected-api-v1.md) define current behavior.
 
-## 1. Purpose and current state
+## 1. Current implementation status
 
-The service currently authenticates identities through registration, password login, JWT access tokens, refresh-token rotation and reuse detection, logout, password changes, and security audit events. It does not yet implement RBAC, organization membership, organization invitations, or invitation email delivery.
+| Task | Scope | Status |
+|---|---|---|
+| 1 | Authorization schema, seed data, constraints, default organization, identity backfill | Complete |
+| 2 | Domain types and application contracts for membership, roles, permissions, authorization | Complete |
+| 3 | PostgreSQL adapters and transactional default membership/USER assignment during registration | Complete |
+| 4 | Authorization principal/guard and tenant-scoped permission checks | Complete |
+| 5 | Membership and identity status operations with transactional audit | Complete |
+| 6 | Invitation persistence, token lifecycle, acceptance, and rate limiting | Complete |
+| 7 | Email port, Brevo SMTP adapter, encrypted transactional outbox, in-process worker | Complete |
+| 8 | Failed-delivery retry/retention operations, operational metrics, controlled platform-admin bootstrap/break-glass | Complete |
+| 9 | Protected routes, OpenAPI documentation, integration tests, operational documentation | Complete |
 
-Authentication answers who is making a request. Authorization determines whether that authenticated identity may perform a particular action on a resource in a particular organization.
+### Implemented capabilities
 
-The design preserves Clean Architecture: domain and application rules remain independent of PostgreSQL, Rocket, and the selected email provider. The first deployment uses one default organization, while the schema and authorization model remain tenant-aware.
+- Organization, membership, role, permission, role-permission, and platform-administrator persistence.
+- Default organization and USER role assignment for existing and newly registered identities.
+- Tenant authorization using current database state rather than JWT role claims.
+- Membership states and identity status management.
+- Invitation creation, listing, revocation, acceptance, and rate limiting.
+- Provider-independent email-delivery port, Brevo SMTP adapter, encrypted PostgreSQL outbox, worker leases, retry, and payload erasure after successful delivery.
+- Offline platform-administrator bootstrap, grant, revocation, last-active-admin protection, and manual failed-outbox retry.
+- HTTP routes for self identity read, tenant directory, status administration, invitations, and role-catalogue read.
+- OpenAPI and integration coverage for protected HTTP flows.
 
-## 2. Core v1 decisions
+### Deliberately not exposed or not yet implemented
 
-| Concern | Agreed v1 decision |
+- Self-profile PATCH is not exposed; editable fields and email-change verification behavior remain to be designed.
+- Tenant ADMIN cannot assign/revoke roles or change role-permission mappings.
+- Role assignment and role-permission mutation have no HTTP endpoints in v1.
+- Platform-administrator bootstrap/grant/revocation are offline operator-controlled operations, not HTTP endpoints.
+- No standalone email-verification, password-reset, or account-recovery flow is implemented.
+- No organization lifecycle administration HTTP surface is defined.
+- No PostgreSQL row-level security policy is part of this v1 implementation.
+
+## 2. Core architecture decisions
+
+| Concern | v1 decision and implementation |
 |---|---|
-| Authorization subject | Authenticated identity ID from the verified token, never the external user ID |
-| Tenant model | Organization-scoped membership, roles, permissions, and resource access |
-| Initial rollout | One default organization, created as deployment data rather than a hard-coded UUID |
-| Tenant roles | USER and ADMIN only |
+| Authorization subject | Authenticated identity ID from the verified access token, never the external user ID |
+| Tenant model | Organization-scoped memberships, roles, permissions, and resource access |
+| Initial rollout | One default organization, stored as database data rather than a hard-coded UUID |
+| Tenant roles | USER and ADMIN |
 | Platform administration | Separate platform-administrator grant; not a tenant role |
-| Multiple roles | An identity may hold multiple tenant roles in one organization |
-| Effective permissions | Union of permissions from the identity's active roles in the selected organization |
-| Permission catalogue | Static, migration-managed catalogue; no arbitrary permission creation API in v1 |
-| Authorization lookup | Load current permissions from PostgreSQL for each protected request initially |
-| Registration | Create default-organization membership and assign USER server-side in the registration transaction |
-| Membership removal | Soft deactivation; preserve membership and role history |
-| Invitation default | Invitations always grant USER and never grant ADMIN |
-| Invitation validity | Seven days from invitation creation |
-| Email provider | Brevo SMTP initially, behind a provider-independent application port |
-| Email delivery | PostgreSQL transactional outbox and an in-process Rust worker |
-| Audit | Privilege- and membership-changing operations commit atomically with their audit events |
-
-These are target v1 decisions, not existing runtime behavior.
+| Multiple roles | Schema supports multiple tenant roles per identity and organization |
+| Effective permissions | Current active role permissions are loaded for the selected organization |
+| Permission catalogue | Migration-seeded catalogue; no arbitrary permission-creation endpoint |
+| Authorization lookup | Current PostgreSQL state is checked for protected requests |
+| Registration | Default membership and USER role are assigned server-side in the registration transaction |
+| Membership offboarding | Soft state transition; history is retained |
+| Invitation default | Invitations grant USER only |
+| Invitation validity | Seven days from creation; delivery retries do not extend expiry |
+| Email provider | Brevo SMTP adapter behind an application email port |
+| Email delivery | PostgreSQL transactional outbox and in-process worker |
+| Audit | Required privileged state changes and their audit records are transactional |
 
 ## 3. Tenant roles and platform administrators
 
 ### USER
 
-USER is the default tenant role. It may:
-- Read its own permitted profile fields.
-- Update permitted self-service profile fields when those fields are exposed.
-- Use the existing self-service password-change flow.
-- Access only resources for which it has explicit permissions and ownership.
+USER is the default tenant role. The current v1 permission catalogue includes self-identity read and self-service password-change permissions. Self-profile update is not exposed until editable profile fields and email-change behavior are defined.
 
-USER cannot read or modify another identity's private resources or administer memberships, roles, or permissions.
+USER cannot administer memberships, invitations, roles, or permissions.
 
 ### ADMIN
 
-ADMIN is an organization-scoped operational administrator. It may:
-- Read permitted identity records in its own organization.
-- Lock, disable, or reactivate ordinary USER identities in its own organization.
-- View invitations and create, revoke, or resend invitations in its own organization.
-- Add an existing identity to its own organization, subject to the membership rules below.
-- Read the tenant role catalogue and role assignments where exposed.
+ADMIN is organization-scoped. The current permission model allows tenant administration such as reading permitted identity records in the selected organization, managing eligible ordinary USER identity status in that organization, reading and managing organization memberships within the permitted lifecycle, creating/reading/revoking invitations, and reading the tenant role catalogue.
 
-ADMIN may not:
-- Assign or revoke any role, including USER or ADMIN.
-- Change role-to-permission mappings.
-- Change its own status through tenant administration.
-- Change the status of another ADMIN, even in the same organization.
-- Manage identities that do not belong to its organization.
-- Grant or revoke platform-administrator privileges.
-- Manage invitations or memberships in another organization.
+A tenant ADMIN cannot assign or revoke tenant roles, change role-to-permission mappings, change its own status, change another ADMIN's status, manage another organization, or grant/revoke platform-administrator privileges.
 
-A tenant ADMIN may change status only for ordinary USER identities in the same organization. A platform administrator is required to change the status of a tenant ADMIN. This boundary prevents tenant administrators from disabling one another or using status management to alter administrative authority.
+Status-management use cases enforce target-type and actor safeguards in addition to the permission check. Tenant ADMIN status changes are limited to eligible USER accounts in the same organization. Platform administrators can manage tenant identities globally, including tenant ADMINs, through supported administration operations.
 
 ### Platform administrators
 
-Platform administrator privileges are separate from tenant roles and are stored in a dedicated platform-administrator assignment structure. They are not represented by a SUPER_ADMIN row in the tenant roles table.
+Platform administrator grants are stored separately from tenant role assignments. A platform administrator is not represented by a tenant SUPER_ADMIN role.
 
-Platform administrators may:
-- Manage tenant identities globally, including tenant ADMIN accounts.
-- Manage organization memberships and invitations across organizations.
-- Assign and revoke tenant roles, subject to safeguards.
-- Manage mappings between existing tenant roles and existing permissions, if that capability is exposed in v1.
-- Perform explicitly authorized platform-level operations.
+The implemented operational binary supports one-time initial bootstrap, subsequent platform-admin grants, platform-admin revocation, last-active-platform-administrator protection, and audited manual retry of failed invitation email. These are offline/operator-controlled operations, not HTTP endpoints. Bootstrap uses a one-time database marker and transaction/locking safeguards; no platform administrator is automatically created by migration.
 
-Platform administrator accounts are exceptional:
-- Ordinary tenant status-management functionality must not change a platform administrator's status.
-- Granting, revoking, disabling, or recovering a platform administrator account must use a separately controlled bootstrap/break-glass process.
-- The process must be strongly authenticated, narrowly available, and fully audited.
-- The system must prevent removal or deactivation of the last active platform administrator through supported operations.
-- Concurrent operations must not bypass last-active-platform-administrator protection; enforce it transactionally with suitable locking or serialization.
-- The exact operational bootstrap/break-glass mechanism and operator authentication remain open design details to settle before implementation.
+## 4. Organization and membership lifecycle
 
-No migration may automatically grant platform-administrator privileges, and no identity ID or secret may be hard-coded as the first platform administrator.
+The initial deployment has a default organization, but the schema is tenant-aware.
 
-## 4. Organization membership lifecycle
+Membership states are:
+- active: eligible for authorization if global identity and organization are also active.
+- suspended: access to that organization is blocked temporarily.
+- deactivated: membership is ended but retained for history.
 
-An identity may belong to multiple organizations. Membership status is independent of global identity status.
+Identity status is separate: active, locked, or disabled.
 
-The membership record should support at least:
-- ACTIVE — the identity may be authorized within the organization, subject to global identity status and permissions.
-- SUSPENDED — access to that organization is blocked temporarily.
-- DEACTIVATED — the membership has been ended but retained for history.
+A protected tenant request requires a valid authenticated principal, an existing globally active identity, an active selected organization, an active membership in that organization, the required permission, and any additional target/ownership safeguards.
 
-A membership is not physically deleted during ordinary offboarding. Rejoining reactivates the existing membership rather than creating a duplicate membership row.
+Registration transactionally creates the identity, credentials, default organization membership, and USER role assignment. Membership reactivation does not silently restore previously revoked elevated role assignments; role assignment history is retained.
 
-Authorization requires all of the following:
-1. A valid authenticated principal.
-2. Global identity status is ACTIVE.
-3. Membership in the requested organization is ACTIVE.
-4. The principal has the required permission in that organization.
-5. Any additional ownership or resource-level rule is satisfied.
+## 5. Roles and permissions
 
-A suspended or deactivated membership blocks access to that organization even if the global identity is active and role rows remain for historical traceability. An inactive global identity is blocked in every organization.
+The tenant roles are USER and ADMIN. Platform administration is separate.
 
-### Membership creation and reactivation
+The permission catalogue uses action-oriented codes, including:
 
-- Public registration creates membership only in the default organization and assigns USER.
-- Membership creation and default USER assignment occur in the same transaction as identity and credential creation.
-- Tenant ADMINs may add an existing identity to their own organization, but cannot assign roles.
-- Platform administrators may manage memberships across organizations.
-- Rejoining reactivates the existing membership.
-- Reactivation grants only the default USER role. Previously revoked or elevated roles are not restored automatically.
-- Any ADMIN role must be explicitly assigned again by a platform administrator.
-- Membership creation, suspension, deactivation, and reactivation are audited.
-- Membership changes and required audit events commit or roll back together.
-
-Role rows associated with a deactivated membership must not confer access. The implementation should preserve historical assignments while ensuring reactivation does not silently restore previously revoked privileges. The exact representation of historical role revocation versus inactive membership must be made explicit in the schema and use cases.
-
-## 5. Role and permission model
-
-### Tenant roles
-
-The tenant roles catalogue contains USER and ADMIN. The platform-administrator grant is stored separately.
-
-An identity may hold multiple tenant roles in the same organization. Effective permissions are the union of permissions mapped to all roles assigned to that identity in that organization. There are no implicit role hierarchies and no explicit deny rules in v1.
-
-The database must prevent duplicate assignments with a uniqueness constraint on identity, organization, and role. A composite foreign key must ensure an identity-role assignment belongs to an existing membership.
-
-### Permission catalogue
-
-Permissions describe actions, not role names. HTTP handlers and use cases request named permissions rather than scattering role-name comparisons through the code.
-
-Initial permission candidates:
-
-| Permission | Meaning |
+| Permission | Purpose |
 |---|---|
-| identity:read:self | Read the authenticated identity's permitted profile fields |
-| identity:update:self | Update permitted self-service profile fields |
-| identity:password:change:self | Change the authenticated identity's password |
-| identity:read:any | Read permitted identity records in the selected organization |
-| identity:status:update | Change eligible tenant identity status within the selected organization |
-| membership:read | Read memberships in the selected organization |
-| membership:manage | Create, suspend, deactivate, or reactivate memberships within the permitted scope |
-| invitation:read | Read invitations in the selected organization |
-| invitation:create | Create an invitation in the selected organization |
-| invitation:revoke | Revoke an invitation in the selected organization |
-| invitation:resend | Resend an invitation in the selected organization |
-| role:read | Read tenant role definitions and assignments |
-| role:assign | Assign tenant roles, restricted to platform administrators |
-| role:revoke | Revoke tenant roles, restricted to platform administrators |
-| role:permissions:manage | Map existing permissions to existing tenant roles, restricted to platform administrators |
+| identity:read:self | Read authenticated identity's permitted fields |
+| identity:update:self | Reserved for permitted self-profile updates; route not exposed |
+| identity:password:change:self | Change own password |
+| identity:read:any | Read permitted identity records in selected organization |
+| identity:status:update | Change eligible identity status |
+| membership:read | Read selected-organization memberships |
+| membership:manage | Manage permitted membership lifecycle |
+| invitation:read | Read selected-organization invitations |
+| invitation:create | Create invitations |
+| invitation:revoke | Revoke invitations |
+| invitation:resend | Invitation resend capability in application lifecycle |
+| role:read | Read tenant role catalogue |
+| role:assign / role:revoke | Platform-controlled role assignment operations; no HTTP routes |
+| role:permissions:manage | Platform-controlled permission mapping; no HTTP route |
 
-The final catalogue and mappings must be reviewed before migrations. Permission scope must be explicit: tenant permissions are evaluated against the selected organization; platform permissions are separate and must not be inferred from tenant ADMIN.
+Permissions are scoped as tenant or platform capabilities in the data model. A tenant ADMIN permission does not imply platform authority.
 
-A permission check never replaces an ownership check. For example, identity:read:self must resolve the identity from the verified principal, not a caller-supplied identity ID.
+## 6. Database model
 
-## 6. Proposed database model
+The schema is implemented in migrations. Principal tables include organizations, identity_organizations, roles, permissions, identity_roles, role_permissions, platform_administrators, platform_admin_bootstrap_state, invitations, and email_outbox.
 
-The following is a logical design, not migration SQL.
+Important constraints and behaviors:
+- Membership is unique per identity and organization.
+- Role assignments reference a matching identity/organization membership.
+- Active role assignment uniqueness permits history of revoked assignments.
+- Platform administrator grants are separate from tenant roles.
+- Invitation token hashes are unique and 32 bytes.
+- Invitation status and lifecycle timestamps are constrained.
+- A pending invitation is unique per normalized email/organization.
+- Outbox rows reference invitations and hold encrypted payloads, not plaintext tokens.
+- Outbox states are pending, processing, sent, and failed.
 
-### organizations
+The default organization and permission/role catalogue are migration-managed. Existing identities are enrolled as USER in the default organization. Migrations deliberately do not grant platform-admin privileges.
 
-- id UUID primary key
-- code unique, stable organization identifier
-- name
-- status, such as ACTIVE or SUSPENDED
-- created_at
-
-The initial deployment creates one default organization. Its identity is configuration/data, not a UUID embedded in application logic.
-
-### identity_organizations
-
-- identity_id references identities
-- organization_id references organizations
-- joined_at
-- status: ACTIVE, SUSPENDED, or DEACTIVATED
-- optional lifecycle timestamps and actor references
-- unique or primary key on (identity_id, organization_id)
-
-### roles
-
-- id UUID primary key
-- code unique: USER or ADMIN
-- description
-- created_at
-
-### permissions
-
-- id UUID primary key
-- code unique
-- description
-- created_at
-
-Permission definitions are seeded and maintained through migrations. No API creates arbitrary permission codes in v1.
-
-### identity_roles
-
-- identity_id
-- organization_id
-- role_id references roles
-- assigned_at
-- assigned_by, nullable only for documented system/bootstrap assignment
-- unique constraint on (identity_id, organization_id, role_id)
-- composite foreign key (identity_id, organization_id) to identity_organizations
-
-This enforces tenant membership for role assignments and supports multiple roles per identity per organization.
-
-### role_permissions
-
-- role_id references roles
-- permission_id references permissions
-- created_at
-- unique constraint on (role_id, permission_id)
-
-Role and permission deletion should be restrictive when referenced. Changes to mappings are explicit, authorized, and audited.
-
-### platform_administrators
-
-A separate table records platform-level administrator grants. It must not be joined into tenant identity_roles or exposed as a tenant role. The schema should support grant/revocation metadata, status, actor, and timestamps, while preserving history and last-active-administrator safeguards.
-
-### organization_invitations
-
-Logical fields:
-- id UUID primary key
-- organization_id references organizations
-- invited_email, normalized consistently
-- token_hash, unique
-- status: PENDING, ACCEPTED, REVOKED, or EXPIRED
-- expires_at, set to seven days after creation
-- created_at and created_by
-- accepted_at and accepted_by where applicable
-- revoked_at and revoked_by where applicable
-- optional replacement/supersession reference for resend history
-
-Only a token hash is stored in the invitation record. The plaintext token is generated securely and returned only through the intended email-delivery path.
-
-### email_outbox
-
-Logical fields:
-- id UUID primary key
-- message type and safe routing metadata
-- encrypted payload required to deliver the invitation
-- status such as PENDING, PROCESSING, SENT, or FAILED
-- attempt count, next_attempt_at, created_at, sent_at
-- sanitized last-error metadata
-- processing/lease metadata as needed for worker recovery
-
-The invitation table stores only the token hash. Because the email worker must place the original token in the recipient's link, the outbox must carry the token in an encrypted payload, not plaintext. Encryption keys must be supplied through deployment secrets/key management and must never be stored in the database beside the ciphertext. The worker decrypts only in memory for delivery. The payload should be erased or cryptographically rendered inaccessible as soon as delivery no longer requires it, subject to the outbox retention policy. Never place tokens in logs, metrics, tracing attributes, audit details, or API responses to administrators.
-
-## 7. Authorization request flow
+## 7. Tenant authorization request flow
 
 For a protected tenant endpoint:
 1. Verify the access token signature, issuer, and expiry.
-2. Extract identity_id from the verified token.
-3. Confirm the global identity exists and is ACTIVE.
-4. Resolve the requested organization from trusted route/context and verify active membership.
-5. Load current tenant roles and effective permissions from PostgreSQL.
-6. Check the required permission.
-7. Apply resource ownership and target-type safeguards.
+2. Derive the identity ID from the verified token.
+3. Load current identity and organization context from PostgreSQL.
+4. Require active identity, organization, and membership states.
+5. Load current tenant roles and effective permissions.
+6. Enforce the route's named permission.
+7. Apply target-type, same-tenant, self-change, and resource safeguards.
 8. Execute the application use case.
-9. Persist required audit events atomically with privileged changes.
+9. Persist required audit events in the same transaction as privileged state changes.
 
-For platform operations, validate the separate platform-administrator grant and the operation-specific safeguard. Do not treat a tenant ADMIN role as platform authority.
+The X-Organization-ID header selects tenant context; it is not proof of membership. Organization-scoped routes also require the route organization ID to match the authorized principal context.
 
-Expected behavior:
-- 401 for missing, invalid, expired credentials or globally ineligible identity.
-- 403 for a valid principal without active membership or the required permission, unless consistent resource-hiding policy calls for 404.
-- Protected operations fail closed if the authorization store is unavailable. Never fall back to stale JWT role claims.
+Missing/invalid credentials return 401. Missing or malformed tenant context returns 400. Inactive identity/membership, insufficient permission, or a context mismatch is denied. Authorization persistence failures fail closed with 503.
 
-Identity status changes by tenant ADMIN must verify that the target is an ordinary USER in the same organization and is not the caller. Platform administrators may manage tenant identities globally, including tenant ADMINs. Platform-administrator accounts are excluded from ordinary status management and require the separate break-glass process.
+## 8. Invitations and mailbox proof
 
-## 8. Organization invitations
+Tenant ADMINs can manage invitations only for their organization. Platform-admin authority is separate.
 
-Invitations allow an organization to onboard a person who may not yet have an IAM account.
+Invitation behavior:
+- Token material is cryptographically random.
+- Only a SHA-256 token hash is stored in invitations.
+- The token is sent through the encrypted outbox email payload.
+- Invitation expiry is seven days from creation, not delivery.
+- Acceptance is authenticated and rate limited.
+- The authenticated identity's email is loaded from PostgreSQL and must match the invited email.
+- Acceptance is single-use and creates or reactivates membership with USER.
+- Invitations cannot grant ADMIN or platform-admin privileges.
+- Revoked, expired, accepted, or invalid tokens cannot be accepted.
+- Delivery retries do not extend invitation expiry.
 
-### Invitation lifecycle
+Possession of the invitation bearer token delivered to the invited mailbox, combined with the authenticated identity and exact normalized email match, is the mailbox-control proof for this invitation flow. This is not a general-purpose email-verification system.
 
-- Tenant ADMINs may invite email addresses to their own organization.
-- Platform administrators may manage invitations across organizations.
-- A new invitation is PENDING.
-- The recipient must prove control of the exact invited, normalized email address.
-- The recipient registers or signs in and verifies that email address before acceptance.
-- Acceptance creates a new membership or reactivates the existing membership.
-- Acceptance grants USER only. An invitation can never grant ADMIN or platform-administrator privileges.
-- An invitation expires seven days after creation, not seven days after email delivery.
-- Expired, revoked, or already accepted invitations cannot be accepted again.
-- Invitation creation, revocation, expiration, resend, and acceptance are audited.
-- Invitation acceptance and membership creation/reactivation plus default USER assignment must be atomic.
+## 9. Email delivery and transactional outbox
 
-A tenant ADMIN may create, view, revoke, and resend invitations for its own organization. It cannot change the role granted by an invitation. Only the intended verified email address may accept it.
+The application depends on a provider-independent email-delivery port. Infrastructure implements it with Brevo SMTP using implicit TLS on port 465.
 
-### Token security
+Invitation creation and encrypted outbox insertion occur in one PostgreSQL transaction. The outbox payload is encrypted with AES-256-GCM using a key supplied through deployment configuration, separate from the database. The worker decrypts only in memory.
 
-- Generate cryptographically secure, unpredictable random tokens.
-- Store only a cryptographic hash in organization_invitations.
-- Compare token hashes safely and enforce single-use acceptance transactionally.
-- Apply rate limiting to invitation acceptance.
-- Never expose tokens to logs, audit records, metrics, traces, or administrative read APIs.
-- Resending invalidates the previous token and issues a new token.
-- Resending an existing invitation rotates the token but preserves the original expires_at timestamp; it does not extend the seven-day validity period. If the invitation has expired, an administrator must create a new invitation, which receives a new seven-day validity period. The previous token is invalidated whenever a resend or replacement occurs.
+The worker claims due work with FOR UPDATE SKIP LOCKED, uses processing leases to recover after failure, sends through the email port, retries transient failures with exponential backoff, moves exhausted/permanent failures to failed, erases encrypted payload after successful delivery, and never extends invitation expiry on retry.
 
-An expired invitation is not revived by email retry or manual outbox retry. An administrator must create a replacement invitation.
+SMTP and PostgreSQL cannot participate in one atomic transaction. Delivery is therefore at-least-once: a crash after provider acceptance but before the sent state is committed can result in a duplicate email. Invitation acceptance remains single-use.
 
-## 9. Email delivery architecture
+## 10. Platform operations, retention, and metrics
 
-### Provider-independent application port
+The offline platform_admin_operations binary requires DATABASE_URL, IAM_BREAK_GLASS_OPERATOR, and IAM_BREAK_GLASS_CONFIRM with the exact confirmation phrase documented in [Platform administrator operations](platform-admin-operations.md).
 
-The application layer defines an email-delivery port for transactional messages. The application use cases depend on this port, not on Brevo or SMTP-specific types.
+Commands support bootstrap, grant, revoke, and retry-outbox. Operations are audited. The binary does not return invitation tokens or decrypted payloads.
 
-The initial infrastructure adapter uses Brevo's SMTP relay. Provider credentials and sender configuration are supplied through environment variables or a secrets manager. No credentials are committed to source control. The provider can be replaced without changing invitation business logic.
+The worker performs retention cleanup: sent outbox rows after 30 days; failed rows after 90 days; pending and processing rows are retained. Audit records are independent of outbox cleanup.
 
-Brevo is the initial provider choice, subject to account setup, sender/domain verification, provider terms, and free-tier limits. Those limits can change and must be checked during deployment; the design must not depend on a particular quota.
+Outbox metrics include message counts by state, oldest pending age, and delivery operation outcomes. Metric labels are bounded and do not contain identity IDs, emails, request IDs, tokens, or provider error text.
 
-### Transactional outbox
+## 11. Audit and sensitive data
 
-Invitation creation and insertion of its email-outbox message occur in the same PostgreSQL transaction. This prevents an invitation from being committed without a durable delivery request.
+Privileged membership, identity-status, invitation, platform-admin, and manual retry operations persist required audit events transactionally with state changes.
 
-The Rust IAM service runs the outbox worker in-process for v1. A separate worker deployment may be considered later if operational scale requires it.
+Never record passwords or hashes, access/refresh tokens, invitation bearer tokens or full invitation URLs, SMTP credentials, decrypted outbox payloads, or authorization headers.
 
-Worker requirements:
-- Claim work using PostgreSQL row locking with FOR UPDATE SKIP LOCKED.
-- Coordinate concurrent worker instances so one message is not claimed concurrently by multiple workers.
-- Persist attempts and next-attempt time.
-- Use exponential backoff and a configurable maximum automatic retry count.
-- Mark messages FAILED after automatic retries are exhausted.
-- Expose bounded-cardinality metrics for pending, sent, and failed messages, and delivery outcomes.
-- Recover safely from worker restarts and stale processing leases.
-- Do not let retries extend invitation validity.
-- Never log plaintext tokens or decrypted payloads.
+The audit log is append-only at the application/database privilege level and hash-chained. Database owners/superusers can still alter schema or triggers; independently administered immutable export is required for stronger tamper resistance.
 
-SMTP does not provide a general exactly-once delivery guarantee. The design therefore targets durable, retryable, at-least-once delivery with duplicate mitigation, not an absolute exactly-once guarantee. Use stable message identifiers/idempotency where supported and make duplicate invitation emails safe: the same current token may be delivered more than once, while invalidated tokens remain unusable.
+## 12. Protected HTTP API
 
-### Retry exhaustion and manual retry
+The currently implemented protected route set is documented in [Protected API v1](protected-api-v1.md). It includes self identity read, tenant identity list/detail and status update, membership list and status update, invitation create/list/revoke/accept, and tenant role catalogue read.
 
-Only an authorized platform administrator may request manual retry of a permanently failed outbox message. The administrator sees sanitized failure metadata, never the token or decrypted payload. A manual retry records the actor, timestamp, and reason and is audited.
-
-Manual retry must not reactivate an expired or revoked invitation. If the invitation is no longer valid, the message must not be sent as an actionable invitation; the administrator must create a replacement invitation.
-
-### Outbox retention
-
-- Successfully sent messages: retain for 30 days.
-- Permanently failed messages: retain for 90 days.
-- Security audit records: governed by their own retention policy and never deleted by outbox cleanup.
-- Cleanup must not delete pending or actively processing messages.
-- Plaintext invitation tokens are never stored in outbox records. Encrypted delivery payloads should be removed or rendered inaccessible when no longer needed, while retaining only safe operational metadata for the applicable retention period.
-
-## 10. Audit, tracing, and metrics
-
-Extend the existing append-only, hash-chained security audit log and request-ID correlation. Do not introduce a parallel audit system.
-
-At minimum, audit:
-- Membership creation, suspension, deactivation, and reactivation.
-- Tenant role assignment and revocation.
-- Platform-administrator bootstrap, grant, revocation, and break-glass actions.
-- Role-permission mapping changes.
-- Identity status changes, including actor, target, organization/scope, and outcome.
-- Invitation creation, resend, revocation, expiration, and acceptance.
-- Manual outbox retry requests and outcomes.
-- Privileged authorization denials where operationally useful.
-
-A successful membership, role, invitation-acceptance, or status-changing transaction must not commit if its required audit event cannot be persisted. Prefer writing the business change and audit event in the same PostgreSQL transaction.
-
-Never record access tokens, refresh tokens, passwords, password hashes, SMTP credentials, invitation tokens, decrypted outbox payloads, or authorization headers. Do not use identity IDs, emails, request IDs, or tokens as Prometheus labels. Use bounded operation/outcome labels.
-
-## 11. Security and abuse-case requirements
-
-Tests must cover at least:
-- USER cannot perform ADMIN or platform operations.
-- Tenant ADMIN cannot assign or revoke roles.
-- Tenant ADMIN cannot change its own status.
-- Tenant ADMIN cannot change another ADMIN's status.
-- Tenant ADMIN can change eligible USER status only within its organization.
-- Platform administrators can manage tenant identities globally, including tenant ADMINs.
-- Ordinary status-management paths cannot alter platform-administrator accounts.
-- Last active platform administrator cannot be removed through supported flows.
-- One organization's membership or roles never authorize access in another organization.
-- Global inactive identity and inactive organization membership both block authorization.
-- Multiple roles union permissions only within the selected organization.
-- Membership reactivation does not restore previously revoked elevated roles.
-- Public registration cannot select organization or role.
-- Invitation acceptance requires the intended verified email address.
-- Invitations are single-use, expire seven days after creation, and cannot be accepted after revocation or expiry.
-- Resend invalidates the prior token.
-- Invitation always grants USER.
-- Invitation token hashes, encrypted outbox payload handling, and rate limiting are correct.
-- Invitation plus outbox insertion is atomic.
-- Concurrent workers do not claim the same message simultaneously.
-- Worker restarts and retry exhaustion preserve message state.
-- Manual retry cannot send an expired/revoked invitation as actionable.
-- Outbox cleanup respects retention and does not delete pending/processing records.
-- Privileged changes roll back if the required audit write fails.
-- Authorization fails closed on database failure.
-- Existing authentication, refresh-token, and audit-chain behavior remains intact.
-
-## 12. Proposed API surface (not implemented)
-
-Candidate routes only; exact paths and DTOs require implementation review.
-
-| Method | Candidate path | Scope |
-|---|---|---|
-| GET | /api/v1/identities/me | Self |
-| PATCH | /api/v1/identities/me | Self |
-| GET | /api/v1/organizations/{organization_id}/admin/identities | Tenant ADMIN or platform administrator |
-| GET | /api/v1/organizations/{organization_id}/admin/identities/{identity_id} | Tenant ADMIN or platform administrator |
-| PATCH | /api/v1/organizations/{organization_id}/admin/identities/{identity_id}/status | Tenant ADMIN for eligible USER; platform administrator for tenant identities |
-| GET | /api/v1/organizations/{organization_id}/admin/memberships | Tenant ADMIN or platform administrator |
-| POST | /api/v1/organizations/{organization_id}/admin/memberships | Tenant ADMIN may add existing identity; platform administrator may manage globally |
-| POST | /api/v1/organizations/{organization_id}/admin/invitations | Tenant ADMIN or platform administrator |
-| GET | /api/v1/organizations/{organization_id}/admin/invitations | Tenant ADMIN or platform administrator |
-| DELETE | /api/v1/organizations/{organization_id}/admin/invitations/{invitation_id} | Tenant ADMIN or platform administrator |
-| POST | /api/v1/organizations/{organization_id}/admin/invitations/{invitation_id}/resend | Tenant ADMIN or platform administrator |
-| POST | /api/v1/invitations/accept | Intended verified recipient |
-| GET | /api/v1/organizations/{organization_id}/admin/roles | Tenant ADMIN or platform administrator |
-| POST | /api/v1/organizations/{organization_id}/admin/identities/{identity_id}/roles | Platform administrator only |
-| DELETE | /api/v1/organizations/{organization_id}/admin/identities/{identity_id}/roles/{role_code} | Platform administrator only |
-| PUT/DELETE | /api/v1/platform/roles/{role_code}/permissions/{permission_code} | Platform administrator only |
-
-The existing password-change endpoint remains self-service and continues to require current-password verification. It must not become an administrative password-reset endpoint as part of this design.
+Role assignment, role-permission mapping changes, platform-admin bootstrap/grant/revocation, and break-glass operations are not HTTP endpoints. Self-profile update is not exposed.
 
 ## 13. Clean Architecture boundaries
 
-- **Domain:** identity membership, tenant role, permission, invitation, and outbox concepts; no SQL, Rocket, SMTP, or provider-specific dependencies.
-- **Application ports:** authorization/membership/role repositories, invitation repository, transactional unit-of-work boundaries, email-delivery port, and outbox processing contracts.
-- **Application use cases:** membership lifecycle, authorization, role changes, invitation creation/acceptance/resend/revocation, and manual retry authorization.
-- **Infrastructure:** PostgreSQL adapters, transactional outbox worker, SMTP adapter for Brevo, encrypted payload handling, and retry scheduling.
-- **HTTP interface:** authenticated principal extraction, permission enforcement, request validation, and response translation.
-- **Bootstrap/AppState:** construct repositories, use cases, SMTP adapter, and worker configuration.
+- **Domain:** identity, organization, membership, role, permission, invitation and related rules; no SQL, Rocket, SMTP, or provider-specific dependencies.
+- **Application:** use cases and ports for authentication, authorization, membership administration, invitations, email delivery, and platform administration.
+- **Infrastructure:** PostgreSQL adapters, Redis rate limiter, cryptographic adapters, audit writer, Brevo SMTP adapter, encrypted outbox worker.
+- **HTTP interface:** authenticated principal extraction, tenant authorization, permission enforcement, request validation, response translation, OpenAPI.
+- **Bootstrap:** dependency construction and optional email worker startup.
+- **Offline operations:** controlled CLI for platform-admin and failed-outbox operations.
 
-Keep SQL out of Rocket guards and provider-specific details out of application use cases.
+## 14. Remaining work
 
-## 14. Implementation sequence after design approval
+The completed v1 foundation does not resolve every future product/operations question. Remaining work includes:
+1. Security review and additional abuse-case testing.
+2. Define permitted self-profile fields and a safe email-change verification flow before exposing profile updates.
+3. Decide whether role assignment/permission mapping needs an authenticated operator API in a later version; currently platform-admin operations remain offline.
+4. Define any organization-wide suspension workflow and associated operator permissions.
+5. Production secrets management, encryption-key rotation, sender/domain verification, and deployment controls.
+6. Backup/restore, audit retention, alert notification, and incident-response procedures.
+7. Evaluate PostgreSQL row-level security with the actual connection-pooling and tenant-context model before introducing it.
 
-Implementation should be split into reviewable PRs:
-1. Finalize schema, seed data, constraints, default organization, and existing-identity backfill.
-2. Add domain types and application contracts for membership, roles, permissions, and authorization.
-3. Add PostgreSQL adapters and extend registration transaction for default membership and USER assignment.
-4. Add authorization principal/guard and tenant-scoped permission checks.
-5. Add membership and identity status operations with transactional audit.
-6. Add invitation persistence, token lifecycle, acceptance, and rate limiting.
-7. Add email port, Brevo SMTP adapter, encrypted transactional outbox, and in-process worker.
-8. Add retry/retention operations, operational metrics, and controlled platform-administrator bootstrap/break-glass flows.
-9. Add protected routes, OpenAPI documentation, integration tests, and operational documentation.
-
-Each implementation PR must include focused tests and pass formatting, Clippy, build, and all-target test checks.
-
-## 15. Remaining decisions before implementation
-
-The following details remain open and must be resolved before the relevant implementation begins:
-1. Exact platform-administrator bootstrap and break-glass operator-authentication procedure.
-2. Exact profile fields editable through self-service and email-change verification flow.
-3. Exact identity fields visible to tenant ADMINs and platform administrators.
-4. Exact permission catalogue and role-permission seed matrix.
-5. Organization status behavior and who may suspend an entire organization.
-6. Resend must preserve the original invitation expiry; creating a new invitation after expiry starts a new seven-day period.
-7. SMTP sender/domain verification, production secrets management, and provider account setup.
-8. Outbox encryption/key rotation and payload-erasure implementation details.
-9. Exact retry limits, backoff parameters, worker polling interval, and stale-lease timeout.
-10. Outbox retention cleanup schedule and audit-log retention policy.
-
-No RBAC, membership, invitation, or email-delivery implementation is included in this design-only change.
+The original nine-step implementation sequence is complete. Future work should be tracked separately from those completed tasks.
