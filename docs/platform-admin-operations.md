@@ -70,3 +70,10 @@ No identity IDs, emails, request IDs, invitation tokens, or provider error text 
 - Do not edit outbox rows manually to force a retry.
 - Confirm the invitation remains valid before retry; the command enforces this check.
 - Test backup/restore and database access procedures before relying on break-glass operations in production.
+
+
+## Task 10 deployment security note
+
+The application container now runs as UID/GID 10001. Compose further applies a read-only root filesystem, drops all Linux capabilities, enables `no-new-privileges`, and provides only a small writable `/tmp` tmpfs. CI checks the built runtime image's configured user.
+
+The database credential used by the current application startup path also performs SQLx migrations. The local Compose PostgreSQL bootstrap user is a superuser. Do not deploy this database role model to production: use separately managed migration-owner and restricted runtime credentials after introducing a dedicated migration execution path. The break-glass operator account must remain separately controlled and attributable.
