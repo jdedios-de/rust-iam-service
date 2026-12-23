@@ -1,0 +1,101 @@
+#!/bin/sh
+set -eu
+
+: "${IAM_RUNTIME_DATABASE_URL:?IAM_RUNTIME_DATABASE_URL must be set}"
+: "${IAM_OPERATOR_DATABASE_URL:?IAM_OPERATOR_DATABASE_URL must be set}"
+
+assert_true() {
+    label="$1"
+    url="$2"
+    sql="$3"
+    result="$(psql "$url" --no-psqlrc --tuples-only --no-align --set=ON_ERROR_STOP=1 --command "$sql")"
+    if [ "$result" != "t" ]; then
+        printf 'Privilege check failed: %s (result: %s)\n' "$label" "$result" >&2
+        exit 1
+    fi
+    printf 'PASS: %s\n' "$label"
+}
+
+assert_true "runtime can read identities" "$IAM_RUNTIME_DATABASE_URL" \
+    "SELECT has_table_privilege(current_user, 'identities', 'SELECT')"
+assert_true "runtime can execute default membership function" "$IAM_RUNTIME_DATABASE_URL" \
+    "SELECT has_function_privilege(current_user, 'create_default_membership_and_user_role(uuid)', 'EXECUTE')"
+assert_true "runtime can execute invitation lookup function" "$IAM_RUNTIME_DATABASE_URL" \
+    "SELECT has_function_privilege(current_user, 'find_invitation_by_token(bytea,text)', 'EXECUTE')"
+assert_true "runtime can append audit events through the controlled function" "$IAM_RUNTIME_DATABASE_URL" \
+    "SELECT has_function_privilege(current_user, 'append_security_audit_event(text,uuid,uuid,text,inet,jsonb)', 'EXECUTE')"
+assert_true "runtime cannot insert role assignments directly" "$IAM_RUNTIME_DATABASE_URL" \
+    "SELECT NOT has_table_privilege(current_user, 'identity_roles', 'INSERT')"
+assert_true "runtime cannot change platform administrator grants directly" "$IAM_RUNTIME_DATABASE_URL" \
+    "SELECT NOT has_table_privilege(current_user, 'platform_administrators', 'UPDATE')"
+assert_true "runtime cannot change platform bootstrap state" "$IAM_RUNTIME_DATABASE_URL" \
+    "SELECT NOT has_table_privilege(current_user, 'platform_admin_bootstrap_state', 'UPDATE')"
+assert_true "runtime cannot modify role-permission mappings" "$IAM_RUNTIME_DATABASE_URL" \
+    "SELECT NOT has_table_privilege(current_user, 'role_permissions', 'INSERT')"
+assert_true "runtime cannot read invitation token hashes" "$IAM_RUNTIME_DATABASE_URL" \
+    "SELECT NOT has_column_privilege(current_user, 'invitations', 'token_hash', 'SELECT')"
+assert_true "runtime cannot read or rewrite audit rows directly" "$IAM_RUNTIME_DATABASE_URL" \
+    "SELECT NOT has_table_privilege(current_user, 'security_audit_log', 'SELECT') AND NOT has_table_privilege(current_user, 'security_audit_log', 'INSERT')"
+
+assert_true "operator can inspect identity identifiers" "$IAM_OPERATOR_DATABASE_URL" \
+    "SELECT has_column_privilege(current_user, 'identities', 'id', 'SELECT')"
+assert_true "operator can execute the controlled audit append function" "$IAM_OPERATOR_DATABASE_URL" \
+    "SELECT has_function_privilege(current_user, 'append_security_audit_event(text,uuid,uuid,text,inet,jsonb)', 'EXECUTE')"
+assert_true "operator cannot read password hashes" "$IAM_OPERATOR_DATABASE_URL" \
+    "SELECT NOT has_column_privilege(current_user, 'password_credentials', 'password_hash', 'SELECT')"
+assert_true "operator cannot read invitation token hashes" "$IAM_OPERATOR_DATABASE_URL" \
+    "SELECT NOT has_column_privilege(current_user, 'invitations', 'token_hash', 'SELECT')"
+assert_true "operator cannot assign tenant roles" "$IAM_OPERATOR_DATABASE_URL" \
+    "SELECT NOT has_table_privilege(current_user, 'identity_roles', 'INSERT')"
+assert_true "operator cannot read or rewrite audit rows directly" "$IAM_OPERATOR_DATABASE_URL" \
+    "SELECT NOT has_table_privilege(current_user, 'security_audit_log', 'SELECT') AND NOT has_table_privilege(current_user, 'security_audit_log', 'INSERT')"
+
+# Exercise the real runtime login and narrowly granted write path. Everything
+# is rolled back, so this probe leaves no test identities or invitation data.
+psql "$IAM_RUNTIME_DATABASE_URL" --no-psqlrc --set=ON_ERROR_STOP=1 <<'SQL'
+BEGIN;
+DO $probe$
+DECLARE
+    v_identity_id UUID := gen_random_uuid();
+    v_user_id UUID := gen_random_uuid();
+    v_invitation_id UUID := gen_random_uuid();
+    v_organization_id UUID;
+    v_email TEXT := 'runtime-role-probe-' || gen_random_uuid()::text || '@example.invalid';
+    v_token_hash BYTEA := digest(gen_random_uuid()::text, 'sha256');
+BEGIN
+    INSERT INTO identities (id, user_id, email, status, auth_version)
+    VALUES (v_identity_id, v_user_id, v_email, 'active', 1);
+
+    PERFORM create_default_membership_and_user_role(v_identity_id);
+
+    SELECT id INTO STRICT v_organization_id
+      FROM organizations
+     WHERE code = 'default' AND is_default = TRUE AND status = 'active';
+
+    INSERT INTO invitations (
+        id, organization_id, email, token_hash, created_by, expires_at
+    )
+    VALUES (
+        v_invitation_id, v_organization_id, v_email, v_token_hash,
+        v_identity_id, NOW() + INTERVAL '1 day'
+    );
+
+    INSERT INTO email_outbox (invitation_id, message_type, encrypted_payload)
+    VALUES (v_invitation_id, 'invitation', decode('01', 'hex'));
+
+    PERFORM 1
+      FROM find_invitation_by_token(v_token_hash, v_email);
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'runtime invitation lookup function returned no row';
+    END IF;
+
+    PERFORM append_security_audit_event(
+        'ci.runtime_privilege_probe', v_identity_id, v_identity_id,
+        NULL, NULL, '{}'::jsonb
+    );
+END;
+$probe$;
+ROLLBACK;
+SQL
+
+printf 'All PostgreSQL runtime/operator privilege checks passed.\n'
