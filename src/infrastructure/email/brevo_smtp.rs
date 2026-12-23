@@ -63,8 +63,8 @@ impl BrevoSmtpEmailDelivery {
 
         let address = format!("{}:{}", self.host, self.port);
         let socket = TcpStream::connect(address).map_err(|_| EmailDeliveryError::Transient)?;
-        socket.set_read_timeout(Some(Duration::from_secs(20))).ok();
-        socket.set_write_timeout(Some(Duration::from_secs(20))).ok();
+        socket\n            .set_read_timeout(Some(Duration::from_secs(20)))\n            .map_err(|_| EmailDeliveryError::Transient)?;
+        socket\n            .set_write_timeout(Some(Duration::from_secs(20)))\n            .map_err(|_| EmailDeliveryError::Transient)?;
         let server_name = rustls::pki_types::ServerName::try_from(self.host.clone())
             .map_err(|_| EmailDeliveryError::Permanent)?;
         let connection = ClientConnection::new(self.tls_config.clone(), server_name)
