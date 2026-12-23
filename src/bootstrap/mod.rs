@@ -60,6 +60,13 @@ pub async fn build_app(_config: AppConfig) -> Result<AppComponents, Box<dyn std:
         return Err("JWT_EXPIRATION_MINUTES must be positive".into());
     }
     config::validate_jwt_secret(&jwt_secret)?;
+    if let Some(url) = _config.invitation_url_base.as_deref()
+        && !config::is_secure_invitation_url(url)
+    {
+        return Err(
+            "INVITATION_URL_BASE must use HTTPS (HTTP is allowed only for localhost)".into(),
+        );
+    }
 
     let refresh_token_lifetime = Duration::days(7);
     let pool = database::initialize(&database_url).await?;
