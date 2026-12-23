@@ -90,8 +90,6 @@ fn hex_nibble(value: u8) -> Option<u8> {
     }
 }
 
-
-
 #[async_trait::async_trait]
 impl crate::application::ports::payload_encryptor::PayloadEncryptor for InvitationPayloadCipher {
     async fn encrypt(
