@@ -290,7 +290,7 @@ impl InvitationRepository for PostgresInvitationRepository {
                  AND LOWER(BTRIM(inv.email)) = $2
                FOR UPDATE OF inv"#,
         )
-        .bind(token_hash)
+        .bind(token_hash.clone())
         .bind(normalized_email)
         .fetch_optional(&mut *tx)
         .await
@@ -339,63 +339,25 @@ impl InvitationRepository for PostgresInvitationRepository {
         .await
         .map_err(|_| InvitationRepositoryError::Persistence)?;
 
-        if existing.is_none() {
-            sqlx::query(
-                "INSERT INTO identity_organizations (identity_id, organization_id, status) VALUES ($1, $2, 'active')",
-            )
-            .bind(identity_id.as_uuid())
-            .bind(organization_uuid)
-            .execute(&mut *tx)
-            .await
-            .map_err(|_| InvitationRepositoryError::Persistence)?;
-        } else {
-            if existing.as_deref() == Some("active") {
-                return Err(InvitationRepositoryError::NotFoundOrInvalid);
-            }
-            sqlx::query(
-                r#"UPDATE identity_organizations
-                   SET status = 'active', updated_at = NOW(), suspended_at = NULL, deactivated_at = NULL
-                   WHERE identity_id = $1 AND organization_id = $2"#,
-            )
-            .bind(identity_id.as_uuid())
-            .bind(organization_uuid)
-            .execute(&mut *tx)
-            .await
-            .map_err(|_| InvitationRepositoryError::Persistence)?;
-            sqlx::query(
-                r#"UPDATE identity_roles SET revoked_at = NOW(), revoked_by = $3
-                   WHERE identity_id = $1 AND organization_id = $2 AND revoked_at IS NULL"#,
-            )
-            .bind(identity_id.as_uuid())
-            .bind(organization_uuid)
-            .bind(identity_id.as_uuid())
-            .execute(&mut *tx)
-            .await
-            .map_err(|_| InvitationRepositoryError::Persistence)?;
+        if existing.as_deref() == Some("active") {
+            return Err(InvitationRepositoryError::NotFoundOrInvalid);
         }
 
-        let assigned = sqlx::query(
-            r#"INSERT INTO identity_roles (identity_id, organization_id, role_id)
-               SELECT $1, $2, id FROM roles WHERE code = 'USER'"#,
+        let accepted_organization: uuid::Uuid = sqlx::query_scalar(
+            "SELECT accept_invitation_membership($1, $2, $3, $4, $5)",
         )
         .bind(identity_id.as_uuid())
-        .bind(organization_uuid)
-        .execute(&mut *tx)
+        .bind(expected_auth_version)
+        .bind(invitation_id)
+        .bind(token_hash)
+        .bind(normalized_email)
+        .fetch_one(&mut *tx)
         .await
         .map_err(|_| InvitationRepositoryError::Persistence)?;
-        if assigned.rows_affected() != 1 {
+        if accepted_organization != organization_uuid {
             return Err(InvitationRepositoryError::Persistence);
         }
 
-        sqlx::query(
-            r#"UPDATE invitations SET status = 'accepted', accepted_by = $2, accepted_at = NOW()
-               WHERE id = $1 AND status = 'pending'"#,
-        )
-        .bind(invitation_id)
-        .bind(identity_id.as_uuid())
-        .execute(&mut *tx)
-        .await
-        .map_err(|_| InvitationRepositoryError::Persistence)?;
         audit(
             &mut tx,
             "invitation.accepted",
