@@ -1,10 +1,8 @@
 use std::sync::Arc;
 
 use crate::application::ports::{
-    authorization_repository::AuthorizationRepository,
-    identity_repository::IdentityRepository,
-    role_repository::RoleRepository,
-    tenant_directory_repository::TenantDirectoryRepository,
+    authorization_repository::AuthorizationRepository, identity_repository::IdentityRepository,
+    role_repository::RoleRepository, tenant_directory_repository::TenantDirectoryRepository,
 };
 
 use crate::application::use_cases::{

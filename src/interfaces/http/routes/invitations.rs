@@ -1,8 +1,8 @@
 use rocket::{
-    Request, State,
+    Request, State, delete, get,
     http::Status,
+    post,
     request::{FromRequest, Outcome},
-    post, delete, get,
     serde::json::Json,
 };
 use rocket_client_addr::ClientIp;
@@ -12,14 +12,11 @@ use uuid::Uuid;
 
 use crate::{
     application::{
-        ports::token_verifier::TokenVerifier,
-        use_cases::manage_invitation::ManageInvitationError,
+        ports::token_verifier::TokenVerifier, use_cases::manage_invitation::ManageInvitationError,
     },
     domain::value_objects::{authorization::PermissionCode, identity_id::IdentityId},
     interfaces::http::{
-        app_state::AppState,
-        authorization::TenantAuthorization,
-        observability::RequestTraceSpan,
+        app_state::AppState, authorization::TenantAuthorization, observability::RequestTraceSpan,
     },
 };
 
@@ -79,7 +76,9 @@ impl<'r> FromRequest<'r> for AuthenticatedIdentity {
     type Error = ();
 
     async fn from_request(request: &'r Request<'_>) -> Outcome<Self, Self::Error> {
-        let Some(token) = request.headers().get_one("Authorization")
+        let Some(token) = request
+            .headers()
+            .get_one("Authorization")
             .and_then(|value| value.strip_prefix("Bearer "))
             .filter(|value| !value.is_empty())
         else {
@@ -98,24 +97,47 @@ impl<'r> FromRequest<'r> for AuthenticatedIdentity {
     }
 }
 
-fn invitation_service(state: &AppState) -> Result<&crate::interfaces::http::app_state::InvitationManagementUseCase, (Status, Json<InvitationApiError>)> {
+fn invitation_service(
+    state: &AppState,
+) -> Result<
+    &crate::interfaces::http::app_state::InvitationManagementUseCase,
+    (Status, Json<InvitationApiError>),
+> {
     state.manage_invitation.as_deref().ok_or_else(|| {
-        (Status::ServiceUnavailable, Json(InvitationApiError {
-            error: "Invitation service is not configured".to_owned(),
-        }))
+        (
+            Status::ServiceUnavailable,
+            Json(InvitationApiError {
+                error: "Invitation service is not configured".to_owned(),
+            }),
+        )
     })
 }
 
 fn map_error(error: ManageInvitationError) -> (Status, Json<InvitationApiError>) {
     let (status, message) = match error {
         ManageInvitationError::InvalidEmail => (Status::BadRequest, "Invalid invitation email"),
-        ManageInvitationError::InvalidToken => (Status::NotFound, "Invitation is invalid or no longer available"),
-        ManageInvitationError::RateLimited => (Status::TooManyRequests, "Invitation acceptance rate limit exceeded"),
-        ManageInvitationError::Unavailable => (Status::ServiceUnavailable, "Invitation service unavailable"),
+        ManageInvitationError::InvalidToken => (
+            Status::NotFound,
+            "Invitation is invalid or no longer available",
+        ),
+        ManageInvitationError::RateLimited => (
+            Status::TooManyRequests,
+            "Invitation acceptance rate limit exceeded",
+        ),
+        ManageInvitationError::Unavailable => {
+            (Status::ServiceUnavailable, "Invitation service unavailable")
+        }
         ManageInvitationError::Forbidden => (Status::Forbidden, "Operation is not permitted"),
-        ManageInvitationError::AlreadyPending => (Status::Conflict, "An active invitation already exists"),
+        ManageInvitationError::AlreadyPending => {
+            (Status::Conflict, "An active invitation already exists")
+        }
     };
-    (status, Json(InvitationApiError { error: message.to_owned() }))
+    (
+        status,
+        Json(InvitationApiError {
+            error: message.to_owned(),
+        }),
+    )
 }
 
 #[utoipa::path(
@@ -137,7 +159,11 @@ fn map_error(error: ManageInvitationError) -> (Status, Json<InvitationApiError>)
         (status = 503, description = "Invitation service unavailable", body = InvitationApiError)
     )
 )]
-#[post("/<organization_id>/admin/invitations", format = "json", data = "<request>")]
+#[post(
+    "/<organization_id>/admin/invitations",
+    format = "json",
+    data = "<request>"
+)]
 pub async fn create_invitation(
     organization_id: String,
     authorization: TenantAuthorization,
@@ -146,27 +172,48 @@ pub async fn create_invitation(
     request: Json<CreateInvitationRequest>,
 ) -> Result<(Status, Json<InvitationCreatedResponse>), (Status, Json<InvitationApiError>)> {
     let organization_id = Uuid::parse_str(&organization_id).map_err(|_| {
-        (Status::BadRequest, Json(InvitationApiError { error: "Invalid organization ID".to_owned() }))
+        (
+            Status::BadRequest,
+            Json(InvitationApiError {
+                error: "Invalid organization ID".to_owned(),
+            }),
+        )
     })?;
     if authorization.principal().organization_id().as_uuid() != organization_id {
-        return Err((Status::Forbidden, Json(InvitationApiError {
-            error: "Organization context mismatch".to_owned(),
-        })));
+        return Err((
+            Status::Forbidden,
+            Json(InvitationApiError {
+                error: "Organization context mismatch".to_owned(),
+            }),
+        ));
     }
-    authorization.require(PermissionCode::InvitationCreate).map_err(|status| {
-        (status, Json(InvitationApiError { error: "Operation is not permitted".to_owned() }))
-    })?;
+    authorization
+        .require(PermissionCode::InvitationCreate)
+        .map_err(|status| {
+            (
+                status,
+                Json(InvitationApiError {
+                    error: "Operation is not permitted".to_owned(),
+                }),
+            )
+        })?;
     let service = invitation_service(state)?;
-    let id = service.create(
-        authorization.principal().identity_id(),
-        authorization.principal().organization_id(),
-        &request.email,
-        Some(trace.request_id.clone()),
-    ).await.map_err(map_error)?;
-    Ok((Status::Created, Json(InvitationCreatedResponse {
-        invitation_id: id,
-        status: "pending".to_owned(),
-    })))
+    let id = service
+        .create(
+            authorization.principal().identity_id(),
+            authorization.principal().organization_id(),
+            &request.email,
+            Some(trace.request_id.clone()),
+        )
+        .await
+        .map_err(map_error)?;
+    Ok((
+        Status::Created,
+        Json(InvitationCreatedResponse {
+            invitation_id: id,
+            status: "pending".to_owned(),
+        }),
+    ))
 }
 
 #[utoipa::path(
@@ -193,28 +240,49 @@ pub async fn list_invitations(
     state: &State<AppState>,
 ) -> Result<Json<InvitationListResponse>, (Status, Json<InvitationApiError>)> {
     let organization_id = Uuid::parse_str(&organization_id).map_err(|_| {
-        (Status::BadRequest, Json(InvitationApiError { error: "Invalid organization ID".to_owned() }))
+        (
+            Status::BadRequest,
+            Json(InvitationApiError {
+                error: "Invalid organization ID".to_owned(),
+            }),
+        )
     })?;
     if authorization.principal().organization_id().as_uuid() != organization_id {
-        return Err((Status::Forbidden, Json(InvitationApiError {
-            error: "Organization context mismatch".to_owned(),
-        })));
+        return Err((
+            Status::Forbidden,
+            Json(InvitationApiError {
+                error: "Organization context mismatch".to_owned(),
+            }),
+        ));
     }
-    authorization.require(PermissionCode::InvitationRead).map_err(|status| {
-        (status, Json(InvitationApiError { error: "Operation is not permitted".to_owned() }))
-    })?;
-    let invitations = invitation_service(state)?.list(
-        authorization.principal().identity_id(),
-        authorization.principal().organization_id(),
-    ).await.map_err(map_error)?;
+    authorization
+        .require(PermissionCode::InvitationRead)
+        .map_err(|status| {
+            (
+                status,
+                Json(InvitationApiError {
+                    error: "Operation is not permitted".to_owned(),
+                }),
+            )
+        })?;
+    let invitations = invitation_service(state)?
+        .list(
+            authorization.principal().identity_id(),
+            authorization.principal().organization_id(),
+        )
+        .await
+        .map_err(map_error)?;
     Ok(Json(InvitationListResponse {
-        invitations: invitations.into_iter().map(|invitation| InvitationListItem {
-            invitation_id: invitation.id,
-            email: invitation.email,
-            status: invitation.status,
-            created_at: invitation.created_at.to_rfc3339(),
-            expires_at: invitation.expires_at.to_rfc3339(),
-        }).collect(),
+        invitations: invitations
+            .into_iter()
+            .map(|invitation| InvitationListItem {
+                invitation_id: invitation.id,
+                email: invitation.email,
+                status: invitation.status,
+                created_at: invitation.created_at.to_rfc3339(),
+                expires_at: invitation.expires_at.to_rfc3339(),
+            })
+            .collect(),
     }))
 }
 
@@ -246,25 +314,48 @@ pub async fn revoke_invitation(
     trace: RequestTraceSpan,
 ) -> Result<Status, (Status, Json<InvitationApiError>)> {
     let organization_id = Uuid::parse_str(&organization_id).map_err(|_| {
-        (Status::BadRequest, Json(InvitationApiError { error: "Invalid organization ID".to_owned() }))
+        (
+            Status::BadRequest,
+            Json(InvitationApiError {
+                error: "Invalid organization ID".to_owned(),
+            }),
+        )
     })?;
     let invitation_id = Uuid::parse_str(&invitation_id).map_err(|_| {
-        (Status::BadRequest, Json(InvitationApiError { error: "Invalid invitation ID".to_owned() }))
+        (
+            Status::BadRequest,
+            Json(InvitationApiError {
+                error: "Invalid invitation ID".to_owned(),
+            }),
+        )
     })?;
     if authorization.principal().organization_id().as_uuid() != organization_id {
-        return Err((Status::Forbidden, Json(InvitationApiError {
-            error: "Organization context mismatch".to_owned(),
-        })));
+        return Err((
+            Status::Forbidden,
+            Json(InvitationApiError {
+                error: "Organization context mismatch".to_owned(),
+            }),
+        ));
     }
-    authorization.require(PermissionCode::InvitationRevoke).map_err(|status| {
-        (status, Json(InvitationApiError { error: "Operation is not permitted".to_owned() }))
-    })?;
-    invitation_service(state)?.revoke(
-        authorization.principal().identity_id(),
-        authorization.principal().organization_id(),
-        invitation_id,
-        Some(trace.request_id.clone()),
-    ).await.map_err(map_error)?;
+    authorization
+        .require(PermissionCode::InvitationRevoke)
+        .map_err(|status| {
+            (
+                status,
+                Json(InvitationApiError {
+                    error: "Operation is not permitted".to_owned(),
+                }),
+            )
+        })?;
+    invitation_service(state)?
+        .revoke(
+            authorization.principal().identity_id(),
+            authorization.principal().organization_id(),
+            invitation_id,
+            Some(trace.request_id.clone()),
+        )
+        .await
+        .map_err(map_error)?;
     Ok(Status::NoContent)
 }
 
@@ -291,20 +382,36 @@ pub async fn accept_invitation(
     trace: RequestTraceSpan,
     request: Json<AcceptInvitationRequest>,
 ) -> Result<Json<InvitationAcceptedResponse>, (Status, Json<InvitationApiError>)> {
-    let identity = state.identity_repository.find_by_id(&identity.identity_id()).await
-        .map_err(|_| (Status::ServiceUnavailable, Json(InvitationApiError {
-            error: "Identity service unavailable".to_owned(),
-        })))?
-        .ok_or_else(|| (Status::Unauthorized, Json(InvitationApiError {
-            error: "Authenticated identity not found".to_owned(),
-        })))?;
-    let organization_id = invitation_service(state)?.accept(
-        identity.id(),
-        identity.email().as_str(),
-        &request.token,
-        client_ip.ip(),
-        Some(trace.request_id.clone()),
-    ).await.map_err(map_error)?;
+    let identity = state
+        .identity_repository
+        .find_by_id(&identity.identity_id())
+        .await
+        .map_err(|_| {
+            (
+                Status::ServiceUnavailable,
+                Json(InvitationApiError {
+                    error: "Identity service unavailable".to_owned(),
+                }),
+            )
+        })?
+        .ok_or_else(|| {
+            (
+                Status::Unauthorized,
+                Json(InvitationApiError {
+                    error: "Authenticated identity not found".to_owned(),
+                }),
+            )
+        })?;
+    let organization_id = invitation_service(state)?
+        .accept(
+            identity.id(),
+            identity.email().as_str(),
+            &request.token,
+            client_ip.ip(),
+            Some(trace.request_id.clone()),
+        )
+        .await
+        .map_err(map_error)?;
     Ok(Json(InvitationAcceptedResponse {
         organization_id: organization_id.as_uuid(),
         status: "accepted".to_owned(),

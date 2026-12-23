@@ -27,11 +27,11 @@ use rust_iam_service::{
             authorization_repository::PostgresAuthorizationRepository,
             connection::create_connection_pool, identity_repository::PostgresIdentityRepository,
             membership_administration_repository::PostgresMembershipAdministrationRepository,
-            role_repository::PostgresRoleRepository,
-            tenant_directory_repository::PostgresTenantDirectoryRepository,
             password_credential_repository::PostgresPasswordCredentialRepository,
             refresh_token_repository::PostgresRefreshTokenRepository,
             registration_transaction::PostgresRegistrationTransaction,
+            role_repository::PostgresRoleRepository,
+            tenant_directory_repository::PostgresTenantDirectoryRepository,
         },
         security::{
             argon2_password_hasher::Argon2PasswordHasher, jwt_token_issuer::JwtTokenIssuer,
@@ -987,15 +987,19 @@ async fn protected_administration_routes_deny_identity_without_tenant_membership
     assert_eq!(response.status(), Status::Forbidden);
 }
 
-
 #[tokio::test]
 async fn self_identity_route_returns_only_the_authenticated_identity() {
     let (state, database) = build_test_app_state().await;
     let rate_limiter: Arc<dyn AuthRateLimiter> = Arc::new(AllowAllRateLimiter);
     let client_ip_config = build_client_ip_config(&[]).expect("valid test client IP configuration");
-    let client = Client::tracked(build_rocket(state, rate_limiter, client_ip_config, database.clone()))
-        .await
-        .expect("Could not create Rocket test client");
+    let client = Client::tracked(build_rocket(
+        state,
+        rate_limiter,
+        client_ip_config,
+        database.clone(),
+    ))
+    .await
+    .expect("Could not create Rocket test client");
 
     let user_id = Uuid::new_v4();
     let email = format!("self-read-{}@example.com", Uuid::new_v4());
@@ -1004,11 +1008,14 @@ async fn self_identity_route_returns_only_the_authenticated_identity() {
         .post("/api/v1/auth/register")
         .remote(TEST_REMOTE)
         .header(ContentType::JSON)
-        .body(json!({
-            "user_id": user_id,
-            "email": email,
-            "password": password
-        }).to_string())
+        .body(
+            json!({
+                "user_id": user_id,
+                "email": email,
+                "password": password
+            })
+            .to_string(),
+        )
         .dispatch()
         .await;
     assert_eq!(registration.status(), Status::Ok);
@@ -1021,28 +1028,34 @@ async fn self_identity_route_returns_only_the_authenticated_identity() {
         .dispatch()
         .await;
     assert_eq!(login.status(), Status::Ok);
-    let login_body: Value = serde_json::from_str(
-        &login.into_string().await.expect("login response body"),
-    ).expect("valid login JSON");
+    let login_body: Value =
+        serde_json::from_str(&login.into_string().await.expect("login response body"))
+            .expect("valid login JSON");
     let token = login_body["access_token"].as_str().expect("access token");
     let identity_id = login_body["identity_id"].as_str().expect("identity ID");
-    let organization_id: Uuid = sqlx::query_scalar(
-        "SELECT id FROM organizations WHERE code = 'default'",
-    )
-    .fetch_one(&database)
-    .await
-    .expect("default organization");
+    let organization_id: Uuid =
+        sqlx::query_scalar("SELECT id FROM organizations WHERE code = 'default'")
+            .fetch_one(&database)
+            .await
+            .expect("default organization");
 
     let response = client
         .get("/api/v1/identities/me")
         .header(Header::new("Authorization", format!("Bearer {token}")))
-        .header(Header::new("X-Organization-ID", organization_id.to_string()))
+        .header(Header::new(
+            "X-Organization-ID",
+            organization_id.to_string(),
+        ))
         .dispatch()
         .await;
     assert_eq!(response.status(), Status::Ok);
     let body: Value = serde_json::from_str(
-        &response.into_string().await.expect("self identity response"),
-    ).expect("valid self identity JSON");
+        &response
+            .into_string()
+            .await
+            .expect("self identity response"),
+    )
+    .expect("valid self identity JSON");
     assert_eq!(body["identity_id"], identity_id);
     assert_eq!(body["user_id"], user_id.to_string());
     assert_eq!(body["email"], email);
@@ -1056,9 +1069,14 @@ async fn tenant_role_catalogue_requires_role_read_permission() {
     let (state, database) = build_test_app_state().await;
     let rate_limiter: Arc<dyn AuthRateLimiter> = Arc::new(AllowAllRateLimiter);
     let client_ip_config = build_client_ip_config(&[]).expect("valid test client IP configuration");
-    let client = Client::tracked(build_rocket(state, rate_limiter, client_ip_config, database.clone()))
-        .await
-        .expect("Could not create Rocket test client");
+    let client = Client::tracked(build_rocket(
+        state,
+        rate_limiter,
+        client_ip_config,
+        database.clone(),
+    ))
+    .await
+    .expect("Could not create Rocket test client");
 
     let user_id = Uuid::new_v4();
     let email = format!("role-read-{}@example.com", Uuid::new_v4());
@@ -1067,11 +1085,14 @@ async fn tenant_role_catalogue_requires_role_read_permission() {
         .post("/api/v1/auth/register")
         .remote(TEST_REMOTE)
         .header(ContentType::JSON)
-        .body(json!({
-            "user_id": user_id,
-            "email": email,
-            "password": password
-        }).to_string())
+        .body(
+            json!({
+                "user_id": user_id,
+                "email": email,
+                "password": password
+            })
+            .to_string(),
+        )
         .dispatch()
         .await;
     assert_eq!(registration.status(), Status::Ok);
@@ -1084,35 +1105,43 @@ async fn tenant_role_catalogue_requires_role_read_permission() {
         .dispatch()
         .await;
     assert_eq!(login.status(), Status::Ok);
-    let login_body: Value = serde_json::from_str(
-        &login.into_string().await.expect("login response body"),
-    ).expect("valid login JSON");
+    let login_body: Value =
+        serde_json::from_str(&login.into_string().await.expect("login response body"))
+            .expect("valid login JSON");
     let token = login_body["access_token"].as_str().expect("access token");
-    let organization_id: Uuid = sqlx::query_scalar(
-        "SELECT id FROM organizations WHERE code = 'default'",
-    )
-    .fetch_one(&database)
-    .await
-    .expect("default organization");
+    let organization_id: Uuid =
+        sqlx::query_scalar("SELECT id FROM organizations WHERE code = 'default'")
+            .fetch_one(&database)
+            .await
+            .expect("default organization");
 
     let response = client
-        .get(format!("/api/v1/organizations/{organization_id}/admin/roles"))
+        .get(format!(
+            "/api/v1/organizations/{organization_id}/admin/roles"
+        ))
         .header(Header::new("Authorization", format!("Bearer {token}")))
-        .header(Header::new("X-Organization-ID", organization_id.to_string()))
+        .header(Header::new(
+            "X-Organization-ID",
+            organization_id.to_string(),
+        ))
         .dispatch()
         .await;
     assert_eq!(response.status(), Status::Forbidden);
 }
-
 
 #[tokio::test]
 async fn tenant_admin_can_read_only_the_selected_organization_directory() {
     let (state, database) = build_test_app_state().await;
     let rate_limiter: Arc<dyn AuthRateLimiter> = Arc::new(AllowAllRateLimiter);
     let client_ip_config = build_client_ip_config(&[]).expect("valid test client IP configuration");
-    let client = Client::tracked(build_rocket(state, rate_limiter, client_ip_config, database.clone()))
-        .await
-        .expect("Could not create Rocket test client");
+    let client = Client::tracked(build_rocket(
+        state,
+        rate_limiter,
+        client_ip_config,
+        database.clone(),
+    ))
+    .await
+    .expect("Could not create Rocket test client");
 
     let user_id = Uuid::new_v4();
     let email = format!("tenant-admin-read-{}@example.com", Uuid::new_v4());
@@ -1134,17 +1163,20 @@ async fn tenant_admin_can_read_only_the_selected_organization_directory() {
         .dispatch()
         .await;
     assert_eq!(login.status(), Status::Ok);
-    let login_body: Value = serde_json::from_str(
-        &login.into_string().await.expect("login response body"),
-    ).expect("valid login JSON");
+    let login_body: Value =
+        serde_json::from_str(&login.into_string().await.expect("login response body"))
+            .expect("valid login JSON");
     let token = login_body["access_token"].as_str().expect("access token");
-    let identity_id: Uuid = login_body["identity_id"].as_str().expect("identity ID").parse().unwrap();
-    let organization_id: Uuid = sqlx::query_scalar(
-        "SELECT id FROM organizations WHERE code = 'default'",
-    )
-    .fetch_one(&database)
-    .await
-    .expect("default organization");
+    let identity_id: Uuid = login_body["identity_id"]
+        .as_str()
+        .expect("identity ID")
+        .parse()
+        .unwrap();
+    let organization_id: Uuid =
+        sqlx::query_scalar("SELECT id FROM organizations WHERE code = 'default'")
+            .fetch_one(&database)
+            .await
+            .expect("default organization");
 
     sqlx::query(
         r#"INSERT INTO identity_roles (identity_id, organization_id, role_id)
@@ -1160,20 +1192,29 @@ async fn tenant_admin_can_read_only_the_selected_organization_directory() {
     let org_header = Header::new("X-Organization-ID", organization_id.to_string());
 
     let identities = client
-        .get(format!("/api/v1/organizations/{organization_id}/admin/identities"))
+        .get(format!(
+            "/api/v1/organizations/{organization_id}/admin/identities"
+        ))
         .header(auth_header.clone())
         .header(org_header.clone())
         .dispatch()
         .await;
     assert_eq!(identities.status(), Status::Ok);
-    let identities_body: Value = serde_json::from_str(
-        &identities.into_string().await.expect("identity list body"),
-    ).expect("valid identity list JSON");
-    assert!(identities_body["identities"].as_array().unwrap().iter()
-        .any(|item| item["identity_id"] == identity_id.to_string()));
+    let identities_body: Value =
+        serde_json::from_str(&identities.into_string().await.expect("identity list body"))
+            .expect("valid identity list JSON");
+    assert!(
+        identities_body["identities"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| item["identity_id"] == identity_id.to_string())
+    );
 
     let detail = client
-        .get(format!("/api/v1/organizations/{organization_id}/admin/identities/{identity_id}"))
+        .get(format!(
+            "/api/v1/organizations/{organization_id}/admin/identities/{identity_id}"
+        ))
         .header(auth_header.clone())
         .header(org_header.clone())
         .dispatch()
@@ -1181,7 +1222,9 @@ async fn tenant_admin_can_read_only_the_selected_organization_directory() {
     assert_eq!(detail.status(), Status::Ok);
 
     let memberships = client
-        .get(format!("/api/v1/organizations/{organization_id}/admin/memberships"))
+        .get(format!(
+            "/api/v1/organizations/{organization_id}/admin/memberships"
+        ))
         .header(auth_header.clone())
         .header(org_header.clone())
         .dispatch()
@@ -1189,15 +1232,22 @@ async fn tenant_admin_can_read_only_the_selected_organization_directory() {
     assert_eq!(memberships.status(), Status::Ok);
 
     let roles = client
-        .get(format!("/api/v1/organizations/{organization_id}/admin/roles"))
+        .get(format!(
+            "/api/v1/organizations/{organization_id}/admin/roles"
+        ))
         .header(auth_header)
         .header(org_header)
         .dispatch()
         .await;
     assert_eq!(roles.status(), Status::Ok);
-    let roles_body: Value = serde_json::from_str(
-        &roles.into_string().await.expect("role list body"),
-    ).expect("valid role list JSON");
-    assert!(roles_body["roles"].as_array().unwrap().iter()
-        .any(|role| role["code"] == "ADMIN"));
+    let roles_body: Value =
+        serde_json::from_str(&roles.into_string().await.expect("role list body"))
+            .expect("valid role list JSON");
+    assert!(
+        roles_body["roles"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|role| role["code"] == "ADMIN")
+    );
 }

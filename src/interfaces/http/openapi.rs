@@ -14,16 +14,17 @@ use crate::interfaces::http::routes::{
         __path_change_password, __path_login, __path_logout, __path_refresh, __path_register,
         __path_verify_token, ApiError,
     },
-    identity::{__path_get_self_identity, SelfIdentityError, SelfIdentityResponse},
     directory::{
         __path_get_tenant_identity, __path_list_tenant_identities, __path_list_tenant_memberships,
         TenantDirectoryApiError, TenantIdentityListResponse, TenantIdentityResponse,
         TenantMembershipListResponse, TenantMembershipResponse,
     },
+    identity::{__path_get_self_identity, SelfIdentityError, SelfIdentityResponse},
     invitations::{
-        __path_accept_invitation, __path_create_invitation, __path_list_invitations, __path_revoke_invitation,
-        AcceptInvitationRequest, CreateInvitationRequest, InvitationAcceptedResponse,
-        InvitationApiError, InvitationCreatedResponse, InvitationListItem, InvitationListResponse,
+        __path_accept_invitation, __path_create_invitation, __path_list_invitations,
+        __path_revoke_invitation, AcceptInvitationRequest, CreateInvitationRequest,
+        InvitationAcceptedResponse, InvitationApiError, InvitationCreatedResponse,
+        InvitationListItem, InvitationListResponse,
     },
     roles::{__path_list_tenant_roles, RoleListError, RoleListResponse, RoleSummary},
 };

@@ -1,4 +1,4 @@
-use rocket::{State, http::Status, get, serde::json::Json};
+use rocket::{State, get, http::Status, serde::json::Json};
 use serde::Serialize;
 use utoipa::ToSchema;
 use uuid::Uuid;
@@ -7,7 +7,9 @@ use crate::{
     application::ports::tenant_directory_repository::{
         TenantDirectoryError, TenantIdentitySummary, TenantMembershipSummary,
     },
-    domain::value_objects::{authorization::PermissionCode, identity_id::IdentityId, organization_id::OrganizationId},
+    domain::value_objects::{
+        authorization::PermissionCode, identity_id::IdentityId, organization_id::OrganizationId,
+    },
     interfaces::http::{app_state::AppState, authorization::TenantAuthorization},
 };
 
@@ -46,20 +48,31 @@ fn check_organization(
     value: &str,
 ) -> Result<OrganizationId, (Status, Json<TenantDirectoryApiError>)> {
     let id = Uuid::parse_str(value).map_err(|_| {
-        (Status::BadRequest, Json(TenantDirectoryApiError { error: "Invalid organization ID".to_owned() }))
+        (
+            Status::BadRequest,
+            Json(TenantDirectoryApiError {
+                error: "Invalid organization ID".to_owned(),
+            }),
+        )
     })?;
     if authorization.principal().organization_id().as_uuid() != id {
-        return Err((Status::Forbidden, Json(TenantDirectoryApiError {
-            error: "Organization context mismatch".to_owned(),
-        })));
+        return Err((
+            Status::Forbidden,
+            Json(TenantDirectoryApiError {
+                error: "Organization context mismatch".to_owned(),
+            }),
+        ));
     }
     Ok(OrganizationId::new(id))
 }
 
 fn map_error(_: TenantDirectoryError) -> (Status, Json<TenantDirectoryApiError>) {
-    (Status::ServiceUnavailable, Json(TenantDirectoryApiError {
-        error: "Tenant directory unavailable".to_owned(),
-    }))
+    (
+        Status::ServiceUnavailable,
+        Json(TenantDirectoryApiError {
+            error: "Tenant directory unavailable".to_owned(),
+        }),
+    )
 }
 
 fn identity_response(identity: TenantIdentitySummary) -> TenantIdentityResponse {
@@ -103,11 +116,21 @@ pub async fn list_tenant_identities(
     state: &State<AppState>,
 ) -> Result<Json<TenantIdentityListResponse>, (Status, Json<TenantDirectoryApiError>)> {
     let organization_id = check_organization(&authorization, &organization_id)?;
-    authorization.require(PermissionCode::IdentityReadAny).map_err(|status| {
-        (status, Json(TenantDirectoryApiError { error: "Operation is not permitted".to_owned() }))
-    })?;
-    let identities = state.tenant_directory_repository.list_identities(organization_id)
-        .await.map_err(map_error)?;
+    authorization
+        .require(PermissionCode::IdentityReadAny)
+        .map_err(|status| {
+            (
+                status,
+                Json(TenantDirectoryApiError {
+                    error: "Operation is not permitted".to_owned(),
+                }),
+            )
+        })?;
+    let identities = state
+        .tenant_directory_repository
+        .list_identities(organization_id)
+        .await
+        .map_err(map_error)?;
     Ok(Json(TenantIdentityListResponse {
         identities: identities.into_iter().map(identity_response).collect(),
     }))
@@ -140,17 +163,39 @@ pub async fn get_tenant_identity(
     state: &State<AppState>,
 ) -> Result<Json<TenantIdentityResponse>, (Status, Json<TenantDirectoryApiError>)> {
     let organization_id = check_organization(&authorization, &organization_id)?;
-    let identity_id = Uuid::parse_str(&identity_id).map(IdentityId::new).map_err(|_| {
-        (Status::BadRequest, Json(TenantDirectoryApiError { error: "Invalid identity ID".to_owned() }))
-    })?;
-    authorization.require(PermissionCode::IdentityReadAny).map_err(|status| {
-        (status, Json(TenantDirectoryApiError { error: "Operation is not permitted".to_owned() }))
-    })?;
-    let identity = state.tenant_directory_repository.find_identity(organization_id, identity_id)
-        .await.map_err(map_error)?
-        .ok_or_else(|| (Status::NotFound, Json(TenantDirectoryApiError {
-            error: "Identity not found in this organization".to_owned(),
-        })))?;
+    let identity_id = Uuid::parse_str(&identity_id)
+        .map(IdentityId::new)
+        .map_err(|_| {
+            (
+                Status::BadRequest,
+                Json(TenantDirectoryApiError {
+                    error: "Invalid identity ID".to_owned(),
+                }),
+            )
+        })?;
+    authorization
+        .require(PermissionCode::IdentityReadAny)
+        .map_err(|status| {
+            (
+                status,
+                Json(TenantDirectoryApiError {
+                    error: "Operation is not permitted".to_owned(),
+                }),
+            )
+        })?;
+    let identity = state
+        .tenant_directory_repository
+        .find_identity(organization_id, identity_id)
+        .await
+        .map_err(map_error)?
+        .ok_or_else(|| {
+            (
+                Status::NotFound,
+                Json(TenantDirectoryApiError {
+                    error: "Identity not found in this organization".to_owned(),
+                }),
+            )
+        })?;
     Ok(Json(identity_response(identity)))
 }
 
@@ -178,11 +223,21 @@ pub async fn list_tenant_memberships(
     state: &State<AppState>,
 ) -> Result<Json<TenantMembershipListResponse>, (Status, Json<TenantDirectoryApiError>)> {
     let organization_id = check_organization(&authorization, &organization_id)?;
-    authorization.require(PermissionCode::MembershipRead).map_err(|status| {
-        (status, Json(TenantDirectoryApiError { error: "Operation is not permitted".to_owned() }))
-    })?;
-    let memberships = state.tenant_directory_repository.list_memberships(organization_id)
-        .await.map_err(map_error)?;
+    authorization
+        .require(PermissionCode::MembershipRead)
+        .map_err(|status| {
+            (
+                status,
+                Json(TenantDirectoryApiError {
+                    error: "Operation is not permitted".to_owned(),
+                }),
+            )
+        })?;
+    let memberships = state
+        .tenant_directory_repository
+        .list_memberships(organization_id)
+        .await
+        .map_err(map_error)?;
     Ok(Json(TenantMembershipListResponse {
         memberships: memberships.into_iter().map(membership_response).collect(),
     }))

@@ -1,4 +1,4 @@
-use rocket::{State, http::Status, get, serde::json::Json};
+use rocket::{State, get, http::Status, serde::json::Json};
 use serde::Serialize;
 use utoipa::ToSchema;
 use uuid::Uuid;
@@ -43,14 +43,31 @@ pub async fn get_self_identity(
     authorization: TenantAuthorization,
     state: &State<AppState>,
 ) -> Result<Json<SelfIdentityResponse>, (Status, Json<SelfIdentityError>)> {
-    authorization.require(PermissionCode::IdentityReadSelf).map_err(|status| {
-        (status, Json(SelfIdentityError { error: "Operation is not permitted".to_owned() }))
-    })?;
+    authorization
+        .require(PermissionCode::IdentityReadSelf)
+        .map_err(|status| {
+            (
+                status,
+                Json(SelfIdentityError {
+                    error: "Operation is not permitted".to_owned(),
+                }),
+            )
+        })?;
 
     let identity_id = authorization.principal().identity_id();
-    let identity = state.identity_repository.find_by_id(&identity_id).await
+    let identity = state
+        .identity_repository
+        .find_by_id(&identity_id)
+        .await
         .map_err(map_repository_error)?
-        .ok_or_else(|| (Status::NotFound, Json(SelfIdentityError { error: "Identity not found".to_owned() })))?;
+        .ok_or_else(|| {
+            (
+                Status::NotFound,
+                Json(SelfIdentityError {
+                    error: "Identity not found".to_owned(),
+                }),
+            )
+        })?;
 
     let status = match identity.status() {
         crate::domain::value_objects::identity_status::IdentityStatus::Active => "active",
@@ -69,7 +86,10 @@ pub async fn get_self_identity(
 }
 
 fn map_repository_error(_: IdentityRepositoryError) -> (Status, Json<SelfIdentityError>) {
-    (Status::ServiceUnavailable, Json(SelfIdentityError {
-        error: "Identity service unavailable".to_owned(),
-    }))
+    (
+        Status::ServiceUnavailable,
+        Json(SelfIdentityError {
+            error: "Identity service unavailable".to_owned(),
+        }),
+    )
 }

@@ -21,12 +21,12 @@ use app_state::AppState;
 use openapi::ApiDoc;
 use routes::{
     administration::{update_identity_status, update_membership_status},
-    identity::get_self_identity,
+    auth::{change_password, login, logout, refresh, register, verify_token},
     directory::{get_tenant_identity, list_tenant_identities, list_tenant_memberships},
+    health::{live, ready},
+    identity::get_self_identity,
     invitations::{accept_invitation, create_invitation, list_invitations, revoke_invitation},
     roles::list_tenant_roles,
-    auth::{change_password, login, logout, refresh, register, verify_token},
-    health::{live, ready},
 };
 
 pub fn build_rocket(
@@ -59,7 +59,17 @@ pub fn build_rocket(
         .mount("/api/v1/invitations", rocket::routes![accept_invitation])
         .mount(
             "/api/v1/organizations",
-            rocket::routes![update_identity_status, update_membership_status, list_tenant_roles, list_tenant_identities, get_tenant_identity, list_tenant_memberships, create_invitation, list_invitations, revoke_invitation],
+            rocket::routes![
+                update_identity_status,
+                update_membership_status,
+                list_tenant_roles,
+                list_tenant_identities,
+                get_tenant_identity,
+                list_tenant_memberships,
+                create_invitation,
+                list_invitations,
+                revoke_invitation
+            ],
         )
         .mount(
             "/",

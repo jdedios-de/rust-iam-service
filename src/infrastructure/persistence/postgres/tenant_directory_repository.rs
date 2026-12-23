@@ -22,10 +22,19 @@ impl PostgresTenantDirectoryRepository {
 
 fn map_identity(row: sqlx::postgres::PgRow) -> Result<TenantIdentitySummary, TenantDirectoryError> {
     Ok(TenantIdentitySummary {
-        identity_id: IdentityId::new(row.try_get("identity_id").map_err(|_| TenantDirectoryError::Persistence)?),
-        identity_status: row.try_get("identity_status").map_err(|_| TenantDirectoryError::Persistence)?,
-        membership_status: row.try_get("membership_status").map_err(|_| TenantDirectoryError::Persistence)?,
-        joined_at: row.try_get("joined_at").map_err(|_| TenantDirectoryError::Persistence)?,
+        identity_id: IdentityId::new(
+            row.try_get("identity_id")
+                .map_err(|_| TenantDirectoryError::Persistence)?,
+        ),
+        identity_status: row
+            .try_get("identity_status")
+            .map_err(|_| TenantDirectoryError::Persistence)?,
+        membership_status: row
+            .try_get("membership_status")
+            .map_err(|_| TenantDirectoryError::Persistence)?,
+        joined_at: row
+            .try_get("joined_at")
+            .map_err(|_| TenantDirectoryError::Persistence)?,
     })
 }
 
@@ -88,12 +97,21 @@ impl TenantDirectoryRepository for PostgresTenantDirectoryRepository {
         .await
         .map_err(|_| TenantDirectoryError::Persistence)?;
 
-        rows.into_iter().map(|row| {
-            Ok(TenantMembershipSummary {
-                identity_id: IdentityId::new(row.try_get("identity_id").map_err(|_| TenantDirectoryError::Persistence)?),
-                status: row.try_get("status").map_err(|_| TenantDirectoryError::Persistence)?,
-                joined_at: row.try_get("joined_at").map_err(|_| TenantDirectoryError::Persistence)?,
+        rows.into_iter()
+            .map(|row| {
+                Ok(TenantMembershipSummary {
+                    identity_id: IdentityId::new(
+                        row.try_get("identity_id")
+                            .map_err(|_| TenantDirectoryError::Persistence)?,
+                    ),
+                    status: row
+                        .try_get("status")
+                        .map_err(|_| TenantDirectoryError::Persistence)?,
+                    joined_at: row
+                        .try_get("joined_at")
+                        .map_err(|_| TenantDirectoryError::Persistence)?,
+                })
             })
-        }).collect()
+            .collect()
     }
 }
