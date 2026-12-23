@@ -17,6 +17,9 @@ pub enum PasswordCredentialRepositoryError {
 
     #[error("Unexpected password credential repository error")]
     Unexpected,
+
+    #[error("Identity authentication state changed during password update")]
+    IdentityChanged,
 }
 
 #[async_trait]
@@ -24,6 +27,7 @@ pub trait PasswordCredentialRepository: Send + Sync {
     async fn save(
         &self,
         credential: &PasswordCredential,
+        expected_auth_version: i64,
     ) -> Result<(), PasswordCredentialRepositoryError>;
 
     async fn find_by_identity_id(
