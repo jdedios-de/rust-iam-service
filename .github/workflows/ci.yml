@@ -1,4 +1,3 @@
-
 name: Rust IAM Service CI
 
 on:
@@ -86,3 +85,10 @@ jobs:
         # Tracing callsite interest is process-wide; serial execution avoids
         # races between span-capture tests and other tracing-instrumented tests.
         run: RUST_TEST_THREADS=1 cargo test --locked --all-targets
+
+      - name: Build runtime container
+        run: docker build --tag rust-iam-service:ci .
+
+      - name: Verify runtime container is non-root
+        run: |
+          test "$(docker image inspect --format '{{.Config.User}}' rust-iam-service:ci)" = "10001:10001"
