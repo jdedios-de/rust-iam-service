@@ -267,3 +267,16 @@ A separate email-verification feature is not currently implemented. Invitation a
 - [Observability](observability/README.md)
 
 **Repository:** https://github.com/jdedios-de/rust-iam-service
+
+
+## Task 10 security hardening
+
+The application runtime container is configured to run as the dedicated non-root UID/GID 10001. The Compose app service additionally drops all Linux capabilities, enables `no-new-privileges`, and uses a read-only root filesystem with a small `/tmp` tmpfs. CI builds the runtime image and verifies the configured container user.
+
+These controls reduce the impact of an application compromise; they do not replace least-privilege database credentials, production secret management, network policy, host hardening, or an external security assessment.
+
+The current Compose PostgreSQL bootstrap account is also used by the application connection and is created by the official PostgreSQL image as a database superuser. This is acceptable only as a local-development convenience and is **not an acceptable production database privilege model**. Production must use a separate migration/owner identity and a restricted runtime identity. The application currently runs migrations at startup using its configured database connection, so separating those credentials requires an explicit migration-runner/runtime-pool design before production deployment.
+
+Access JWTs are short-lived. Protected tenant routes re-check current identity state, but the current token model does not provide immediate access-token invalidation after password change or a lock/reactivation cycle. This remains a security-hardening item; refresh-token revocation alone does not revoke already-issued access JWTs.
+
+The outbox uses at-least-once delivery. A provider acceptance followed by a process crash can cause duplicate email delivery, and revocation can race with a message already claimed by a worker. Invitation acceptance still independently checks token, expiry, status, and mailbox identity, so sending a stale email does not restore invitation validity. Do not treat SMTP delivery as exactly once.
