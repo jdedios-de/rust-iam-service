@@ -68,6 +68,7 @@ where
         let expires_at = Utc::now() + Duration::days(7);
         let invitation_id = uuid::Uuid::new_v4();
         self.repository.create(CreateInvitation {
+            id: invitation_id,
             actor_id,
             organization_id,
             email: email.as_str().to_owned(),
