@@ -258,17 +258,17 @@ impl MembershipAdministrationRepository for PostgresMembershipAdministrationRepo
         update_span.record("outcome", if update.is_ok() { "success" } else { "error" });
         update.map_err(|_| MembershipAdministrationError::Persistence)?;
 
-        if new_status != "active" {
-            sqlx::query(
-                r#"UPDATE refresh_tokens
-                   SET revoked_at = NOW()
-                   WHERE identity_id = $1 AND revoked_at IS NULL"#,
-            )
-            .bind(change.target_id.as_uuid())
-            .execute(&mut *tx)
-            .await
-            .map_err(|_| MembershipAdministrationError::Persistence)?;
-        }
+        // Any identity status transition invalidates existing refresh sessions,
+        // including reactivation, so sessions issued before a lock cannot revive.
+        sqlx::query(
+            r#"UPDATE refresh_tokens
+               SET revoked_at = NOW()
+               WHERE identity_id = $1 AND revoked_at IS NULL"#,
+        )
+        .bind(change.target_id.as_uuid())
+        .execute(&mut *tx)
+        .await
+        .map_err(|_| MembershipAdministrationError::Persistence)?;
 
         append_audit_event(
             &mut tx,
