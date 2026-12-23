@@ -22,11 +22,6 @@ SELECT format('CREATE ROLE iam_operator LOGIN PASSWORD %L', :'operator_password'
 WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'iam_operator') \gexec
 ALTER ROLE iam_operator WITH LOGIN PASSWORD :'operator_password';
 
--- Transfer existing IAM objects (and this dedicated database's ownership) from
--- the old bootstrap owner to the non-superuser migration owner. This Compose
--- PostgreSQL cluster is dedicated to the IAM database.
-REASSIGN OWNED BY iam_user TO iam_migrator;
-
 GRANT CONNECT ON DATABASE rust_iam TO iam_migrator, iam_runtime, iam_operator;
 GRANT CREATE ON DATABASE rust_iam TO iam_migrator;
 
@@ -35,4 +30,110 @@ GRANT CREATE ON DATABASE rust_iam TO iam_migrator;
 REVOKE CREATE ON SCHEMA public FROM PUBLIC;
 GRANT USAGE, CREATE ON SCHEMA public TO iam_migrator;
 GRANT USAGE ON SCHEMA public TO iam_runtime, iam_operator;
+
+-- Do not use REASSIGN OWNED here: the bootstrap role may own extension objects
+-- (for example pgcrypto) that PostgreSQL will not permit to be reassigned.
+-- Transfer only application objects in public, leaving extension-owned objects
+-- and the database itself under the bootstrap administrator.
+DO $ownership$
+DECLARE
+    object_record RECORD;
+BEGIN
+    FOR object_record IN
+        SELECT c.relkind, n.nspname, c.relname
+          FROM pg_class c
+          JOIN pg_namespace n ON n.oid = c.relnamespace
+         WHERE n.nspname = 'public'
+           AND c.relowner = 'iam_user'::regrole
+           AND c.relkind IN ('r', 'p', 'v', 'm', 'S', 'f')
+           AND NOT EXISTS (
+               SELECT 1
+                 FROM pg_depend d
+                WHERE d.classid = 'pg_class'::regclass
+                  AND d.objid = c.oid
+                  AND d.refclassid = 'pg_extension'::regclass
+                  AND d.deptype = 'e'
+           )
+    LOOP
+        CASE object_record.relkind
+            WHEN 'r' THEN
+                EXECUTE format('ALTER TABLE %I.%I OWNER TO iam_migrator', object_record.nspname, object_record.relname);
+            WHEN 'p' THEN
+                EXECUTE format('ALTER TABLE %I.%I OWNER TO iam_migrator', object_record.nspname, object_record.relname);
+            WHEN 'v' THEN
+                EXECUTE format('ALTER VIEW %I.%I OWNER TO iam_migrator', object_record.nspname, object_record.relname);
+            WHEN 'm' THEN
+                EXECUTE format('ALTER MATERIALIZED VIEW %I.%I OWNER TO iam_migrator', object_record.nspname, object_record.relname);
+            WHEN 'S' THEN
+                EXECUTE format('ALTER SEQUENCE %I.%I OWNER TO iam_migrator', object_record.nspname, object_record.relname);
+            WHEN 'f' THEN
+                EXECUTE format('ALTER FOREIGN TABLE %I.%I OWNER TO iam_migrator', object_record.nspname, object_record.relname);
+        END CASE;
+    END LOOP;
+
+    FOR object_record IN
+        SELECT p.prokind, n.nspname, p.proname,
+               pg_get_function_identity_arguments(p.oid) AS identity_arguments
+          FROM pg_proc p
+          JOIN pg_namespace n ON n.oid = p.pronamespace
+         WHERE n.nspname = 'public'
+           AND p.proowner = 'iam_user'::regrole
+           AND NOT EXISTS (
+               SELECT 1
+                 FROM pg_depend d
+                WHERE d.classid = 'pg_proc'::regclass
+                  AND d.objid = p.oid
+                  AND d.refclassid = 'pg_extension'::regclass
+                  AND d.deptype = 'e'
+           )
+    LOOP
+        IF object_record.prokind = 'p' THEN
+            EXECUTE format(
+                'ALTER PROCEDURE %I.%I(%s) OWNER TO iam_migrator',
+                object_record.nspname, object_record.proname, object_record.identity_arguments
+            );
+        ELSIF object_record.prokind = 'a' THEN
+            EXECUTE format(
+                'ALTER AGGREGATE %I.%I(%s) OWNER TO iam_migrator',
+                object_record.nspname, object_record.proname, object_record.identity_arguments
+            );
+        ELSE
+            EXECUTE format(
+                'ALTER FUNCTION %I.%I(%s) OWNER TO iam_migrator',
+                object_record.nspname, object_record.proname, object_record.identity_arguments
+            );
+        END IF;
+    END LOOP;
+
+    FOR object_record IN
+        SELECT t.typtype, n.nspname, t.typname
+          FROM pg_type t
+          JOIN pg_namespace n ON n.oid = t.typnamespace
+         WHERE n.nspname = 'public'
+           AND t.typowner = 'iam_user'::regrole
+           AND t.typrelid = 0
+           AND t.typtype IN ('b', 'd', 'e', 'r', 'm')
+           AND NOT EXISTS (
+               SELECT 1
+                 FROM pg_depend d
+                WHERE d.classid = 'pg_type'::regclass
+                  AND d.objid = t.oid
+                  AND d.refclassid = 'pg_extension'::regclass
+                  AND d.deptype = 'e'
+           )
+    LOOP
+        IF object_record.typtype = 'd' THEN
+            EXECUTE format(
+                'ALTER DOMAIN %I.%I OWNER TO iam_migrator',
+                object_record.nspname, object_record.typname
+            );
+        ELSE
+            EXECUTE format(
+                'ALTER TYPE %I.%I OWNER TO iam_migrator',
+                object_record.nspname, object_record.typname
+            );
+        END IF;
+    END LOOP;
+END;
+$ownership$;
 SQL
