@@ -22,5 +22,12 @@ BEGIN
         -- Platform-admin bootstrap state is owned by the separate operator path.
         EXECUTE 'REVOKE ALL ON platform_admin_bootstrap_state FROM iam_runtime';
     END IF;
+
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'iam_operator') THEN
+        EXECUTE 'GRANT SELECT ON identities, invitations, email_outbox TO iam_operator';
+        EXECUTE 'GRANT SELECT, INSERT, UPDATE ON platform_administrators, platform_admin_bootstrap_state TO iam_operator';
+        EXECUTE 'GRANT UPDATE ON email_outbox TO iam_operator';
+        EXECUTE 'GRANT EXECUTE ON FUNCTION append_security_audit_event(TEXT, UUID, UUID, TEXT, INET, JSONB) TO iam_operator';
+    END IF;
 END;
 $runtime_grants$;
