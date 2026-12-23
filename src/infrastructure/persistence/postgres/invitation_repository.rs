@@ -179,6 +179,15 @@ impl InvitationRepository for PostgresInvitationRepository {
         if !organization_active {
             return Err(InvitationRepositoryError::Forbidden);
         }
+        // Expire stale rows before checking the partial unique email index and
+        // quota, so an expired invitation does not block a replacement.
+        sqlx::query(
+            "UPDATE invitations SET status = 'expired' WHERE organization_id = $1 AND status = 'pending' AND expires_at <= NOW()",
+        )
+        .bind(invitation.organization_id.as_uuid())
+        .execute(&mut *tx)
+        .await
+        .map_err(|_| InvitationRepositoryError::Persistence)?;
         let pending_count: i64 = sqlx::query_scalar(
             "SELECT COUNT(*) FROM invitations WHERE organization_id = $1 AND status = 'pending' AND expires_at > NOW()",
         )
