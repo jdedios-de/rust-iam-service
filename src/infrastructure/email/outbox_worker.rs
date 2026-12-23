@@ -249,7 +249,20 @@ where
         Ok(true)
     }
 
-    async fn mark_sent(&self, id: uuid::Uuid) -> Result<(), OutboxWorkerError> {
+    fn start_lease_heartbeat(&self, id: uuid::Uuid, claim_token: uuid::Uuid) -> tokio::task::JoinHandle<()> {
+        let pool = self.pool.clone();
+        tokio::spawn(async move {
+            let mut interval = tokio::time::interval(Duration::from_secs(LEASE_RENEW_SECONDS));
+            loop {
+                interval.tick().await;
+                let result = sqlx::query("UPDATE email_outbox SET locked_until = NOW() + make_interval(secs => $3::double precision), updated_at = NOW() WHERE id = $1 AND status = 'processing' AND lock_token = $2")
+                    .bind(id).bind(claim_token).bind(LOCK_SECONDS).execute(&pool).await;
+                match result { Ok(result) if result.rows_affected() == 1 => {}, _ => break }
+            }
+        })
+    }
+
+    async fn mark_sent(&self, id: uuid::Uuid, claim_token: uuid::Uuid) -> Result<(), OutboxWorkerError> {
         sqlx::query(
             r#"
             UPDATE email_outbox
@@ -258,12 +271,14 @@ where
                    payload_erased_at = NOW(),
                    sent_at = NOW(),
                    locked_until = NULL,
+                   lock_token = NULL,
                    last_error_code = NULL,
                    updated_at = NOW()
-             WHERE id = $1 AND status = 'processing'
+             WHERE id = $1 AND status = 'processing' AND lock_token = $2
             "#,
         )
         .bind(id)
+        .bind(claim_token)
         .execute(&self.pool)
         .await
         .map_err(|_| OutboxWorkerError::Persistence)?;
@@ -273,6 +288,7 @@ where
     async fn mark_failed(
         &self,
         id: uuid::Uuid,
+        claim_token: uuid::Uuid,
         code: &'static str,
     ) -> Result<(), OutboxWorkerError> {
         sqlx::query(
@@ -280,14 +296,17 @@ where
             UPDATE email_outbox
                SET status = 'failed',
                    locked_until = NULL,
+                   lock_token = NULL,
                    last_error_code = $2,
-                   payload_erased_at = CASE WHEN encrypted_payload IS NULL THEN NOW() ELSE payload_erased_at END,
+                   encrypted_payload = CASE WHEN $2 = 'invitation_inactive' THEN NULL ELSE encrypted_payload END,
+                   payload_erased_at = CASE WHEN $2 = 'invitation_inactive' OR encrypted_payload IS NULL THEN NOW() ELSE payload_erased_at END,
                    updated_at = NOW()
-             WHERE id = $1 AND status = 'processing'
+             WHERE id = $1 AND status = 'processing' AND lock_token = $3
             "#,
         )
         .bind(id)
         .bind(code)
+        .bind(claim_token)
         .execute(&self.pool)
         .await
         .map_err(|_| OutboxWorkerError::Persistence)?;
