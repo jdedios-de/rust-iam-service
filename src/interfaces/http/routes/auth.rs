@@ -368,20 +368,49 @@ pub async fn verify_token(
         )
     })?;
 
-    match state.token_verifier.verify(token) {
-        Ok(verified) => Ok(Json(VerifyTokenResponse {
-            valid: true,
-            identity_id: verified.identity_id,
-            user_id: verified.user_id,
-        })),
-
-        Err(_) => Err((
+    let verified = state.token_verifier.verify(token).map_err(|_| {
+        (
             Status::Unauthorized,
             Json(ApiError {
                 error: "Invalid or expired access token".to_string(),
             }),
-        )),
-    }
+        )
+    })?;
+
+    // Signature and expiry are not sufficient: verify that the identity is
+    // still active and that the token's subject mapping has not changed.
+    let identity = state
+        .identity_repository
+        .find_by_id(&crate::domain::value_objects::identity_id::IdentityId::new(
+            verified.identity_id,
+        ))
+        .await
+        .map_err(|_| {
+            (
+                Status::ServiceUnavailable,
+                Json(ApiError {
+                    error: "Authentication service unavailable".to_string(),
+                }),
+            )
+        })?
+        .filter(|identity| {
+            identity.can_authenticate()
+                && identity.user_id().as_uuid() == verified.user_id
+        })
+        .ok_or_else(|| {
+            (
+                Status::Unauthorized,
+                Json(ApiError {
+                    error: "Invalid or expired access token".to_string(),
+                }),
+            )
+        })?;
+
+    Ok(Json(VerifyTokenResponse {
+        valid: true,
+        identity_id: identity.id().as_uuid(),
+        user_id: identity.user_id().as_uuid(),
+    }))
 }
 
 #[utoipa::path(
