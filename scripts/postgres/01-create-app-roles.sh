@@ -29,6 +29,10 @@ REASSIGN OWNED BY iam_user TO iam_migrator;
 
 GRANT CONNECT ON DATABASE rust_iam TO iam_migrator, iam_runtime, iam_operator;
 GRANT CREATE ON DATABASE rust_iam TO iam_migrator;
+
+-- SECURITY DEFINER functions pin search_path to public. Do not allow untrusted
+-- roles to create objects there and shadow trusted tables or functions.
+REVOKE CREATE ON SCHEMA public FROM PUBLIC;
 GRANT USAGE, CREATE ON SCHEMA public TO iam_migrator;
 GRANT USAGE ON SCHEMA public TO iam_runtime, iam_operator;
 SQL
