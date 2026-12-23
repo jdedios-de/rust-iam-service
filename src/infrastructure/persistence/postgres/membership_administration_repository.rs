@@ -249,7 +249,7 @@ impl MembershipAdministrationRepository for PostgresMembershipAdministrationRepo
             outcome = tracing::field::Empty
         );
         let update =
-            sqlx::query("UPDATE identities SET status = $2, updated_at = NOW() WHERE id = $1")
+            sqlx::query("UPDATE identities SET status = $2, auth_version = auth_version + 1, updated_at = NOW() WHERE id = $1")
                 .bind(change.target_id.as_uuid())
                 .bind(new_status)
                 .execute(&mut *tx)
