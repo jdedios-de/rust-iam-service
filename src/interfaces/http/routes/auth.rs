@@ -394,7 +394,9 @@ pub async fn verify_token(
             )
         })?
         .filter(|identity| {
-            identity.can_authenticate() && identity.user_id().as_uuid() == verified.user_id
+            identity.can_authenticate()
+                && identity.user_id().as_uuid() == verified.user_id
+                && identity.auth_version() == verified.auth_version
         })
         .ok_or_else(|| {
             (
@@ -686,7 +688,9 @@ pub async fn change_password(
             .await
         {
             Ok(Some(identity)) => {
-                identity.can_authenticate() && identity.user_id().as_uuid() == verified.user_id
+                identity.can_authenticate()
+                    && identity.user_id().as_uuid() == verified.user_id
+                    && identity.auth_version() == verified.auth_version
             }
             Ok(None) => false,
             Err(_) => {
