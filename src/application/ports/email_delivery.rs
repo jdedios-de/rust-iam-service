@@ -1,8 +1,10 @@
 use async_trait::async_trait;
+use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 /// A transactional email. Do not derive Debug: the body may contain a
 /// single-use invitation URL and therefore secret material.
+#[derive(Serialize, Deserialize)]
 pub struct EmailMessage {
     pub recipient: String,
     pub subject: String,
