@@ -29,7 +29,7 @@ The migration `20261223150000_grant_runtime_database_privileges.sql` applies the
 
        docker compose up --build
 
-On a new PostgreSQL data volume, the PostgreSQL entrypoint runs `scripts/postgres/01-create-app-roles.sh` to create the three non-bootstrap roles. Compose then runs the `migrate` one-shot service as `iam_migrator`. The API starts only after that service exits successfully and connects using `DATABASE_URL` for `iam_runtime`.
+On a new PostgreSQL data volume, the PostgreSQL entrypoint runs `scripts/postgres/01-create-app-roles.sh` to create the three non-bootstrap roles. It also transfers existing IAM database objects owned by the old `iam_user` bootstrap role to `iam_migrator`, so future migrations can alter them without superuser access. This script assumes the Compose PostgreSQL cluster is dedicated to this IAM database; do not run its ownership-transfer step on a shared PostgreSQL cluster without a DBA-reviewed object-by-object plan. Compose then runs the `migrate` one-shot service as `iam_migrator`. The API starts only after that service exits successfully and connects using `DATABASE_URL` for `iam_runtime`.
 
 The application container is not given `MIGRATOR_DATABASE_URL`, `IAM_BREAK_GLASS_DATABASE_URL`, or the bootstrap password. The migration container receives only `MIGRATOR_DATABASE_URL`; the offline operator command receives only `IAM_BREAK_GLASS_DATABASE_URL`.
 
@@ -48,7 +48,7 @@ PostgreSQL initialization scripts run only when the data directory is first init
 
 4. Confirm the runtime and operator connection URLs use their respective roles before restarting the API.
 
-For a managed PostgreSQL deployment, provision equivalent roles and grants through the database administrator's approved change process instead of running the Compose initialization script.
+For a managed or shared PostgreSQL deployment, provision equivalent roles, grants, and object ownership through the database administrator's approved change process. Do not blindly run the Compose ownership-transfer script on a shared cluster.
 
 ## Running the migration runner outside Compose
 
