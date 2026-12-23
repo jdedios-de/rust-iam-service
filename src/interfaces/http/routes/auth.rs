@@ -678,27 +678,17 @@ pub async fn change_password(
             }
         };
         let identity_id = verified.identity_id;
-        let identity = match state
+        let identity_is_active = match state
             .identity_repository
             .find_by_id(&crate::domain::value_objects::identity_id::IdentityId::new(
                 identity_id,
             ))
             .await
         {
-            Ok(Some(identity))
-                if identity.can_authenticate()
-                    && identity.user_id().as_uuid() == verified.user_id =>
-            {
-                identity
+            Ok(Some(identity)) => {
+                identity.can_authenticate() && identity.user_id().as_uuid() == verified.user_id
             }
-            Ok(_) => {
-                return Err((
-                    Status::Unauthorized,
-                    Json(ApiError {
-                        error: "Invalid or expired access token".to_string(),
-                    }),
-                ));
-            }
+            Ok(None) => false,
             Err(_) => {
                 return Err((
                     Status::ServiceUnavailable,
@@ -708,7 +698,14 @@ pub async fn change_password(
                 ));
             }
         };
-        let _ = identity;
+        if !identity_is_active {
+            return Err((
+                Status::Unauthorized,
+                Json(ApiError {
+                    error: "Invalid or expired access token".to_string(),
+                }),
+            ));
+        }
         let command = ChangePasswordCommand {
             identity_id,
             current_password: request.current_password.clone(),
