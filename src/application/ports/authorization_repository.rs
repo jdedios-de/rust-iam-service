@@ -22,6 +22,7 @@ pub trait AuthorizationRepository: Send + Sync {
         &self,
         identity_id: &IdentityId,
         organization_id: &OrganizationId,
+        auth_version: i64,
     ) -> Result<Option<AuthorizationPrincipal>, AuthorizationRepositoryError>;
 
     async fn is_active_platform_administrator(
