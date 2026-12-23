@@ -20,6 +20,7 @@ use crate::interfaces::http::rate_limiting::{AuthRateLimiterState, too_many_requ
 use app_state::AppState;
 use openapi::ApiDoc;
 use routes::{
+    administration::{update_identity_status, update_membership_status},
     auth::{change_password, login, logout, refresh, register, verify_token},
     health::{live, ready},
 };
@@ -49,6 +50,10 @@ pub fn build_rocket(
                 logout,
                 change_password
             ],
+        )
+        .mount(
+            "/api/v1/organizations",
+            rocket::routes![update_identity_status, update_membership_status],
         )
         .mount(
             "/",
