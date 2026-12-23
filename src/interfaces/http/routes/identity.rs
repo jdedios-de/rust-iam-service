@@ -5,7 +5,7 @@ use uuid::Uuid;
 
 use crate::{
     application::ports::identity_repository::IdentityRepositoryError,
-    domain::value_objects::{authorization::PermissionCode, identity_id::IdentityId},
+    domain::value_objects::authorization::PermissionCode,
     interfaces::http::{app_state::AppState, authorization::TenantAuthorization},
 };
 
