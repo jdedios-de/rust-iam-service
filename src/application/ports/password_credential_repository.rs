@@ -27,7 +27,6 @@ pub trait PasswordCredentialRepository: Send + Sync {
     async fn save(
         &self,
         credential: &PasswordCredential,
-        expected_auth_version: i64,
     ) -> Result<(), PasswordCredentialRepositoryError>;
 
     async fn find_by_identity_id(
@@ -45,5 +44,6 @@ pub trait PasswordCredentialRepository: Send + Sync {
     async fn update_and_revoke_refresh_tokens(
         &self,
         credential: &PasswordCredential,
+        expected_auth_version: i64,
     ) -> Result<(), PasswordCredentialRepositoryError>;
 }
