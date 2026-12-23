@@ -1,4 +1,3 @@
-use std::str::FromStr;
 use rust_iam_service::{
     application::{
         ports::membership_administration_repository::{
@@ -19,6 +18,7 @@ use rust_iam_service::{
         registration_transaction::PostgresRegistrationTransaction,
     },
 };
+use std::str::FromStr;
 use uuid::Uuid;
 
 async fn register_identity(pool: &sqlx::PgPool, label: &str) -> Uuid {
@@ -79,11 +79,7 @@ async fn platform_admin_break_glass_boundaries_are_enforced() {
         PlatformAdministration::new(PostgresPlatformAdministrationRepository::new(pool.clone()));
 
     operations
-        .bootstrap_first_administrator(
-            first_admin,
-            &operator,
-            "integration test initial bootstrap",
-        )
+        .bootstrap_first_administrator(first_admin, &operator, "integration test initial bootstrap")
         .await
         .expect("the first administrator should bootstrap successfully");
 
@@ -144,11 +140,7 @@ async fn platform_admin_break_glass_boundaries_are_enforced() {
     ));
 
     operations
-        .grant_administrator(
-            second_admin,
-            &operator,
-            "second platform administrator",
-        )
+        .grant_administrator(second_admin, &operator, "second platform administrator")
         .await
         .expect("a second administrator should be grantable");
 
@@ -182,11 +174,7 @@ async fn platform_admin_break_glass_boundaries_are_enforced() {
     ));
 
     operations
-        .grant_administrator(
-            first_admin,
-            &operator,
-            "re-grant after explicit revocation",
-        )
+        .grant_administrator(first_admin, &operator, "re-grant after explicit revocation")
         .await
         .expect("a revoked administrator may be explicitly granted again");
 

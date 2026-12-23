@@ -2079,7 +2079,6 @@ async fn verify_rejects_access_token_for_locked_identity() {
     database.close().await;
 }
 
-
 #[tokio::test]
 async fn password_change_rejects_access_token_for_locked_identity() {
     let (state, database) = build_test_app_state().await;
