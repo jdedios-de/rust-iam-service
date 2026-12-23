@@ -1,5 +1,6 @@
 pub mod auth_rate_limiter;
 pub mod authorization_repository;
+pub mod email_delivery;
 pub mod identity_repository;
 pub mod invitation_repository;
 pub mod invitation_token_generator;
