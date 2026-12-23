@@ -62,6 +62,7 @@ pub trait InvitationRepository: Send + Sync {
         identity_id: IdentityId,
         normalized_email: &str,
         token_hash: Vec<u8>,
+        expected_auth_version: i64,
         request_id: Option<String>,
     ) -> Result<OrganizationId, InvitationRepositoryError>;
 }
