@@ -58,7 +58,7 @@ The dedicated binary reads `MIGRATOR_DATABASE_URL` and runs the SQLx migrations:
 
 Then start the API with `DATABASE_URL` pointing to `iam_runtime`. The API no longer runs migrations during startup. This keeps migration privileges and secrets out of the long-running service process.
 
-Integration tests continue to apply migrations to their test database explicitly. CI's PostgreSQL account is confined to the ephemeral test service and is not the production runtime role.
+Integration tests continue to apply migrations to their test database explicitly. For local `cargo test` runs, point `DATABASE_URL` at a disposable test database whose test owner can create schemas and run migrations; do not run integration tests against the restricted runtime URL or any production database. CI's PostgreSQL account is confined to the ephemeral test service and is not the production runtime role.
 
 ## Break-glass operations
 
