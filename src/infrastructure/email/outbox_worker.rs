@@ -183,6 +183,7 @@ where
                SET status = 'failed',
                    locked_until = NULL,
                    last_error_code = $2,
+                   payload_erased_at = CASE WHEN encrypted_payload IS NULL THEN NOW() ELSE payload_erased_at END,
                    updated_at = NOW()
              WHERE id = $1 AND status = 'processing'
             "#,
