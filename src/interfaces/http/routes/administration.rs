@@ -85,7 +85,8 @@ fn map_error(error: ManageMembershipError) -> (Status, Json<AdministrationError>
     tag = "Tenant administration",
     params(
         ("organization_id" = Uuid, Path, description = "Organization context"),
-        ("identity_id" = Uuid, Path, description = "Identity to update")
+        ("identity_id" = Uuid, Path, description = "Identity to update"),
+        ("X-Organization-ID" = Uuid, Header, description = "Active tenant context")
     ),
     request_body = IdentityStatusUpdateRequest,
     security(("bearer_auth" = [])),
@@ -177,7 +178,8 @@ pub async fn update_identity_status(
     tag = "Tenant administration",
     params(
         ("organization_id" = Uuid, Path, description = "Organization context"),
-        ("identity_id" = Uuid, Path, description = "Member identity")
+        ("identity_id" = Uuid, Path, description = "Member identity"),
+        ("X-Organization-ID" = Uuid, Header, description = "Active tenant context")
     ),
     request_body = MembershipStatusUpdateRequest,
     security(("bearer_auth" = [])),
