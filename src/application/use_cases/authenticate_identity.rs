@@ -170,11 +170,13 @@ where
 
         // Always perform password verification for a valid email.
         let password_verify_span = info_span!("password.verify", outcome = tracing::field::Empty);
-        let password_result = self
-            .password_hasher
-            .verify(&command.password, password_hash)
-            .instrument(password_verify_span.clone())
-            .await;
+        let password_result = async {
+            self.password_hasher
+                .verify(&command.password, password_hash)
+                .await
+        }
+        .instrument(password_verify_span.clone())
+        .await;
         let password_outcome = match &password_result {
             Ok(true) => "success",
             Ok(false) => "invalid_credentials",
@@ -197,8 +199,11 @@ where
 
         let access_token_span =
             info_span!("access_token.generate", outcome = tracing::field::Empty);
-        let access_token_result =
-            access_token_span.in_scope(|| self.token_issuer.issue(identity_id, user_id));
+        let access_token_result = async {
+            self.token_issuer.issue(identity_id, user_id)
+        }
+        .instrument(access_token_span.clone())
+        .await;
         access_token_span.record(
             "outcome",
             if access_token_result.is_ok() {
@@ -211,8 +216,11 @@ where
 
         let refresh_token_generate_span =
             info_span!("refresh_token.generate", outcome = tracing::field::Empty);
-        let refresh_token_result =
-            refresh_token_generate_span.in_scope(|| self.refresh_token_generator.generate());
+        let refresh_token_result = async {
+            self.refresh_token_generator.generate()
+        }
+        .instrument(refresh_token_generate_span.clone())
+        .await;
         refresh_token_generate_span.record(
             "outcome",
             if refresh_token_result.is_ok() {
