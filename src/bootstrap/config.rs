@@ -61,7 +61,10 @@ impl AppConfig {
         if smtp_values.iter().any(|value| *value) && smtp_values.iter().any(|value| !*value) {
             return Err("Brevo SMTP configuration must be supplied completely".into());
         }
-        if brevo_smtp_port.is_some_and(|port| port != 465) {\n            return Err("BREVO_SMTP_PORT must be 465 (implicit TLS)".into());\n        }\n        if smtp_values[0] && (invitation_payload_encryption_key.is_none() || invitation_url_base.is_none()) {
+        if brevo_smtp_port.is_some_and(|port| port != 465) {
+            return Err("BREVO_SMTP_PORT must be 465 (implicit TLS)".into());
+        }
+        if smtp_values[0] && (invitation_payload_encryption_key.is_none() || invitation_url_base.is_none()) {
             return Err("Invitation encryption key and URL base are required when email delivery is enabled".into());
         }
         if let Some(url) = invitation_url_base.as_deref() {
