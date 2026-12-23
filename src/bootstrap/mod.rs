@@ -22,13 +22,17 @@ use crate::application::use_cases::{
 };
 use crate::infrastructure::{
     audit_log::AuditLogger,
+    email::{brevo_smtp::BrevoSmtpEmailDelivery, outbox_worker::EmailOutboxWorker},
     persistence::postgres::{
         authorization_repository::PostgresAuthorizationRepository,
+        invitation_repository::PostgresInvitationRepository,
         membership_administration_repository::PostgresMembershipAdministrationRepository,
         refresh_token_repository::PostgresRefreshTokenRepository,
     },
     security::{
         argon2_password_hasher::Argon2PasswordHasher, dummy_password::generate_random_secret,
+        invitation_payload_cipher::InvitationPayloadCipher,
+        invitation_token_generator::SecureInvitationTokenGenerator,
         jwt_token_issuer::JwtTokenIssuer, jwt_token_verifier::JwtTokenVerifier,
         refresh_token_generator::SecureRefreshTokenGenerator,
     },
@@ -110,6 +114,50 @@ pub async fn build_app(_config: AppConfig) -> Result<AppComponents, Box<dyn std:
         PostgresMembershipAdministrationRepository::new(pool.clone()),
     ));
 
+    let rate_limiter = rate_limiter::build(&redis_url).await?;
+    let manage_invitation = match (
+        _config.invitation_payload_encryption_key.as_deref(),
+        _config.invitation_url_base.clone(),
+    ) {
+        (Some(key), Some(url)) => Some(Arc::new(
+            crate::application::use_cases::manage_invitation::ManageInvitation::new(
+                PostgresInvitationRepository::new(pool.clone()),
+                SecureInvitationTokenGenerator,
+                rate_limiter.clone(),
+                InvitationPayloadCipher::from_hex_key(key)?,
+                url,
+            ),
+        )),
+        (None, None) => None,
+        _ => {
+            return Err(
+                "Invitation encryption key and URL base must be configured together".into(),
+            );
+        }
+    };
+
+    if let (Some(key), Some(host), Some(port), Some(username), Some(password), Some(sender)) = (
+        _config.invitation_payload_encryption_key.clone(),
+        _config.brevo_smtp_host.clone(),
+        _config.brevo_smtp_port,
+        _config.brevo_smtp_username.clone(),
+        _config.brevo_smtp_password.clone(),
+        _config.brevo_sender_email.clone(),
+    ) {
+        let cipher = InvitationPayloadCipher::from_hex_key(&key)?;
+        let delivery = BrevoSmtpEmailDelivery::new(host, port, username, password, sender)?;
+        let worker = EmailOutboxWorker::new(
+            pool.clone(),
+            delivery,
+            cipher,
+            _config.email_outbox_max_attempts,
+        );
+        drop(tokio::spawn(worker.run()));
+        tracing::info!("invitation email outbox worker started");
+    } else {
+        tracing::warn!("invitation email delivery is disabled; Brevo SMTP is not fully configured");
+    }
+
     let database = pool.clone();
     let state = AppState {
         authorization_repository: Arc::new(PostgresAuthorizationRepository::new(pool.clone())),
@@ -119,11 +167,10 @@ pub async fn build_app(_config: AppConfig) -> Result<AppComponents, Box<dyn std:
         logout_identity,
         change_password,
         manage_membership,
+        manage_invitation,
         token_verifier,
         audit_logger: Arc::new(AuditLogger::new(pool)),
     };
-
-    let rate_limiter = rate_limiter::build(&redis_url).await?;
 
     Ok(AppComponents {
         state,

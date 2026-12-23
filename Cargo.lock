@@ -2091,6 +2091,7 @@ version = "0.1.0"
 dependencies = [
  "argon2",
  "async-trait",
+ "base64 0.22.1",
  "chrono",
  "dotenvy",
  "jsonwebtoken",
@@ -2100,8 +2101,10 @@ dependencies = [
  "prometheus",
  "rand 0.8.8",
  "redis",
+ "ring",
  "rocket",
  "rocket-client-addr",
+ "rustls",
  "serde",
  "serde_json",
  "sha2",
@@ -2114,6 +2117,7 @@ dependencies = [
  "utoipa",
  "utoipa-swagger-ui",
  "uuid",
+ "webpki-roots 0.26.11",
 ]
 
 [[package]]

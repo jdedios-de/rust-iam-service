@@ -8,7 +8,7 @@
 
 A backend Identity and Access Management (IAM) REST API built with **Rust, Rocket, PostgreSQL, SQLx and Redis**, following Clean Architecture principles.
 
-The service provides identity registration, password authentication, JWT access tokens, refresh-token rotation, token reuse detection, logout, password changes and Redis-backed rate limiting.
+The service provides identity registration, password authentication, JWT access tokens, refresh-token rotation, token reuse detection, logout, password changes, Redis-backed rate limiting, and an encrypted transactional outbox foundation for invitation email delivery.
 
 It includes Docker Compose deployment with Nginx as a reverse proxy and GitHub Actions CI.
 
@@ -80,6 +80,17 @@ It includes Docker Compose deployment with Nginx as a reverse proxy and GitHub A
 - Grafana Tempo for trace storage and querying.
 - Prometheus alert rules for elevated HTTP 5xx rates, high p95 latency, and authentication-failure spikes.
 - Grafana provisioning for Prometheus and Tempo data sources and a Rust IAM overview dashboard.
+
+### Invitation Email Delivery
+
+- Provider-independent application email delivery port.
+- Brevo SMTP adapter using implicit TLS.
+- AES-256-GCM encrypted outbox payloads; invitation tokens are stored only as SHA-256 hashes.
+- Atomic invitation and outbox persistence in PostgreSQL.
+- In-process worker using `FOR UPDATE SKIP LOCKED`, processing leases, exponential retry, and terminal failure handling.
+- Successful delivery erases the encrypted payload.
+
+See [Invitation Email Outbox](docs/invitation-email-outbox.md) for configuration, delivery guarantees, and operational security notes.
 
 ### Deployment
 - Multi-stage Docker build.
@@ -909,10 +920,16 @@ The application requires the following environment variables:
 | `REDIS_URL` | Redis connection string |
 | `TRUSTED_PROXY_CIDRS` | Comma-separated trusted proxy CIDRs |
 | `POSTGRES_PASSWORD` | PostgreSQL password used by Docker Compose |
+| `INVITATION_PAYLOAD_ENCRYPTION_KEY` | Optional 32-byte AES-256 key (64 hex characters) for encrypted outbox payloads |
+| `INVITATION_URL_BASE` | HTTPS base URL for invitation acceptance links |
+| `BREVO_SMTP_HOST`, `BREVO_SMTP_PORT` | Brevo SMTP host and implicit-TLS port 465 |
+| `BREVO_SMTP_USERNAME`, `BREVO_SMTP_PASSWORD` | Brevo SMTP credentials |
+| `BREVO_SENDER_EMAIL` | Verified sender address |
+| `EMAIL_OUTBOX_MAX_ATTEMPTS` | Retry attempt limit (default 8) |
 
 `TRUSTED_PROXY_CIDRS` is optional in the application configuration. If omitted, forwarded proxy headers are not trusted.
 
-The `.env` and `.env.test` files must remain excluded from version control.
+The `.env` and `.env.test` files must remain excluded from version control. Invitation email settings are optional in development; all Brevo SMTP values must be supplied together to start the worker. See [the invitation email delivery guide](docs/invitation-email-outbox.md).
 
 ---
 

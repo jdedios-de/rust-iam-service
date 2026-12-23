@@ -5,10 +5,12 @@ use thiserror::Error;
 use crate::{
     application::ports::{
         auth_rate_limiter::{AuthRateLimitScope, AuthRateLimiter, AuthRateLimiterError},
+        email_delivery::EmailMessage,
         invitation_repository::{
             CreateInvitation, InvitationRepository, InvitationRepositoryError,
         },
         invitation_token_generator::{InvitationTokenGenerationError, InvitationTokenGenerator},
+        payload_encryptor::{PayloadEncryptionError, PayloadEncryptor},
     },
     domain::value_objects::{
         email_address::EmailAddress, identity_id::IdentityId, organization_id::OrganizationId,
@@ -31,53 +33,80 @@ pub enum ManageInvitationError {
     AlreadyPending,
 }
 
-pub struct InvitationDeliverySecret {
-    pub invitation_id: uuid::Uuid,
-    raw_token: String,
-}
-
-impl InvitationDeliverySecret {
-    pub fn expose_to_delivery_adapter(&self) -> &str {
-        &self.raw_token
-    }
-}
-
-pub struct ManageInvitation<R, G, L> {
+pub struct ManageInvitation<R, G, C> {
     repository: R,
     token_generator: G,
-    rate_limiter: Arc<L>,
+    rate_limiter: Arc<dyn AuthRateLimiter>,
+    payload_encryptor: C,
+    invitation_url_base: String,
 }
 
-impl<R, G, L> ManageInvitation<R, G, L>
+impl<R, G, C> ManageInvitation<R, G, C>
 where
     R: InvitationRepository,
     G: InvitationTokenGenerator,
-    L: AuthRateLimiter,
+    C: PayloadEncryptor,
 {
-    pub fn new(repository: R, token_generator: G, rate_limiter: Arc<L>) -> Self {
+    pub fn new(
+        repository: R,
+        token_generator: G,
+        rate_limiter: Arc<dyn AuthRateLimiter>,
+        payload_encryptor: C,
+        invitation_url_base: String,
+    ) -> Self {
         Self {
             repository,
             token_generator,
             rate_limiter,
+            payload_encryptor,
+            invitation_url_base,
         }
     }
 
-    /// Creates a seven-day invitation. The raw token is returned only to the
-    /// internal delivery boundary; it must never be serialized or logged.
+    /// The invitation and encrypted email are committed atomically. The raw
+    /// token exists only while constructing and encrypting the email body.
     pub async fn create(
         &self,
         actor_id: IdentityId,
         organization_id: OrganizationId,
         email: &str,
         request_id: Option<String>,
-    ) -> Result<InvitationDeliverySecret, ManageInvitationError> {
+    ) -> Result<uuid::Uuid, ManageInvitationError> {
         let email = EmailAddress::new(email).map_err(|_| ManageInvitationError::InvalidEmail)?;
         let token = self
             .token_generator
             .generate()
             .map_err(map_generation_error)?;
-        let expires_at = Utc::now() + Duration::days(7);
         let invitation_id = uuid::Uuid::new_v4();
+        let expires_at = Utc::now() + Duration::days(7);
+        // Keep the bearer token in the URL fragment: browsers do not send
+        // fragments in HTTP requests, avoiding proxy and server access logs.
+        let separator = if self.invitation_url_base.contains('#') {
+            "&"
+        } else {
+            "#"
+        };
+        let link = format!(
+            "{}{}token={}",
+            self.invitation_url_base,
+            separator,
+            token.raw_token()
+        );
+        let message = EmailMessage {
+            recipient: email.as_str().to_owned(),
+            subject: "You have been invited".to_owned(),
+            text_body: format!(
+                "You have been invited to join an organization. Sign in or create your account using the same email address, then accept this invitation: {}\n\nThis link expires in 7 days.",
+                link
+            ),
+        };
+        let plaintext =
+            serde_json::to_vec(&message).map_err(|_| ManageInvitationError::Unavailable)?;
+        let encrypted_email_payload = self
+            .payload_encryptor
+            .encrypt(&plaintext)
+            .await
+            .map_err(map_encryption_error)?;
         self.repository
             .create(CreateInvitation {
                 id: invitation_id,
@@ -86,14 +115,12 @@ where
                 email: email.as_str().to_owned(),
                 token_hash: token.token_hash().to_vec(),
                 expires_at,
+                encrypted_email_payload,
                 request_id,
             })
             .await
             .map_err(map_repository_error)?;
-        Ok(InvitationDeliverySecret {
-            invitation_id,
-            raw_token: token.raw_token().to_owned(),
-        })
+        Ok(invitation_id)
     }
 
     pub async fn revoke(
@@ -138,6 +165,9 @@ where
 }
 
 fn map_generation_error(_: InvitationTokenGenerationError) -> ManageInvitationError {
+    ManageInvitationError::Unavailable
+}
+fn map_encryption_error(_: PayloadEncryptionError) -> ManageInvitationError {
     ManageInvitationError::Unavailable
 }
 fn map_rate_limit_error(error: AuthRateLimiterError) -> ManageInvitationError {

@@ -172,6 +172,7 @@ async fn build_test_app_state() -> (AppState, sqlx::PgPool) {
         logout_identity,
         change_password,
         manage_membership,
+        manage_invitation: None,
         token_verifier,
         audit_logger: Arc::new(AuditLogger::new(pool.clone())),
     };

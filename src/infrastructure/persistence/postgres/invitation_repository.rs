@@ -120,6 +120,16 @@ impl InvitationRepository for PostgresInvitationRepository {
             }
             return Err(InvitationRepositoryError::Persistence);
         }
+        sqlx::query(
+            r#"INSERT INTO email_outbox (invitation_id, message_type, encrypted_payload)
+               VALUES ($1, 'invitation', $2)"#,
+        )
+        .bind(invitation.id)
+        .bind(invitation.encrypted_email_payload)
+        .execute(&mut *tx)
+        .await
+        .map_err(|_| InvitationRepositoryError::Persistence)?;
+
         audit(
             &mut tx,
             "invitation.created",

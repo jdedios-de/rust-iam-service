@@ -17,6 +17,8 @@ pub enum InvitationRepositoryError {
 }
 
 pub struct CreateInvitation {
+    /// Authenticated ciphertext for the transactional email; plaintext token is never persisted.
+    pub encrypted_email_payload: Vec<u8>,
     pub id: uuid::Uuid,
     pub actor_id: IdentityId,
     pub organization_id: OrganizationId,
