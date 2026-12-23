@@ -50,11 +50,8 @@ pub type RefreshUseCase = RefreshIdentity<
 >;
 pub type LogoutUseCase =
     LogoutIdentity<PostgresRefreshTokenRepository, SecureRefreshTokenGenerator>;
-pub type ChangePasswordUseCase = ChangePassword<
-    PostgresPasswordCredentialRepository,
-    Argon2PasswordHasher,
-    PostgresRefreshTokenRepository,
->;
+pub type ChangePasswordUseCase =
+    ChangePassword<PostgresPasswordCredentialRepository, Argon2PasswordHasher>;
 pub type MembershipAdministrationUseCase =
     ManageMembership<PostgresMembershipAdministrationRepository>;
 pub type InvitationManagementUseCase = ManageInvitation<
