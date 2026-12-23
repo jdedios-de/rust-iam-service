@@ -24,9 +24,11 @@ BEGIN
     END IF;
 
     IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'iam_operator') THEN
-        EXECUTE 'GRANT SELECT ON identities, invitations, email_outbox TO iam_operator';
-        EXECUTE 'GRANT SELECT, INSERT, UPDATE ON platform_administrators, platform_admin_bootstrap_state TO iam_operator';
-        EXECUTE 'GRANT UPDATE ON email_outbox TO iam_operator';
+        EXECUTE 'GRANT SELECT ON identities, invitations, email_outbox, platform_administrators, platform_admin_bootstrap_state TO iam_operator';
+        EXECUTE 'GRANT INSERT (identity_id, status) ON platform_administrators TO iam_operator';
+        EXECUTE 'GRANT UPDATE (status, revoked_at, revoked_by) ON platform_administrators TO iam_operator';
+        EXECUTE 'GRANT UPDATE (consumed_at, first_admin_identity_id, operator_name, reason) ON platform_admin_bootstrap_state TO iam_operator';
+        EXECUTE 'GRANT UPDATE (status, attempt_count, next_attempt_at, locked_until, last_error_code, updated_at) ON email_outbox TO iam_operator';
         EXECUTE 'GRANT EXECUTE ON FUNCTION append_security_audit_event(TEXT, UUID, UUID, TEXT, INET, JSONB) TO iam_operator';
     END IF;
 END;
