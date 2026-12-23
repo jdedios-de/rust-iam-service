@@ -100,7 +100,7 @@ impl RefreshTokenGenerator for FakeRefreshTokenGenerator {
 struct FakeTokenIssuer;
 
 impl TokenIssuer for FakeTokenIssuer {
-    fn issue(&self, _: Uuid, _: Uuid) -> Result<String, TokenIssuerError> {
+    fn issue(&self, _: Uuid, _: Uuid, _: i64) -> Result<String, TokenIssuerError> {
         Ok("fake-access-token".to_string())
     }
 }
