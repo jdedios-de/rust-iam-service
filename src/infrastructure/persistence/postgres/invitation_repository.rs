@@ -256,6 +256,7 @@ impl InvitationRepository for PostgresInvitationRepository {
         identity_id: IdentityId,
         normalized_email: &str,
         token_hash: Vec<u8>,
+        expected_auth_version: i64,
         request_id: Option<String>,
     ) -> Result<OrganizationId, InvitationRepositoryError> {
         if token_hash.len() != 32 {
@@ -266,15 +267,16 @@ impl InvitationRepository for PostgresInvitationRepository {
             .begin()
             .await
             .map_err(|_| InvitationRepositoryError::Persistence)?;
-        let identity: Option<(String, String)> =
-            sqlx::query_as("SELECT status, email FROM identities WHERE id = $1 FOR SHARE")
+        let identity: Option<(String, String, i64)> =
+            sqlx::query_as("SELECT status, email, auth_version FROM identities WHERE id = $1 FOR SHARE")
                 .bind(identity_id.as_uuid())
                 .fetch_optional(&mut *tx)
                 .await
                 .map_err(|_| InvitationRepositoryError::Persistence)?;
-        let (identity_status, identity_email) =
+        let (identity_status, identity_email, current_auth_version) =
             identity.ok_or(InvitationRepositoryError::NotFoundOrInvalid)?;
-        if identity_status != "active"
+        if current_auth_version != expected_auth_version
+            || identity_status != "active"
             || !identity_email.trim().eq_ignore_ascii_case(normalized_email)
         {
             return Err(InvitationRepositoryError::NotFoundOrInvalid);
