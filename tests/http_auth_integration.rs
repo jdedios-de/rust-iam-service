@@ -1723,6 +1723,17 @@ async fn password_change_rolls_back_when_refresh_token_revocation_fails() {
             .expect("password credential remains available");
     assert_eq!(stored_hash, original_hash);
 
+    let auth_version: i64 =
+        sqlx::query_scalar("SELECT auth_version FROM identities WHERE id = $1")
+            .bind(authenticated_identity_id)
+            .fetch_one(&database)
+            .await
+            .expect("identity authentication version remains queryable");
+    assert_eq!(
+        auth_version, 1,
+        "failed password changes must roll back authentication-version increments"
+    );
+
     let active_refresh_tokens: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM refresh_tokens WHERE identity_id = $1 AND revoked_at IS NULL",
     )
