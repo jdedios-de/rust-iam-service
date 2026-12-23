@@ -21,6 +21,7 @@ impl AppConfig {
 
         let database_url = std::env::var("DATABASE_URL")?;
         let jwt_secret = std::env::var("JWT_SECRET")?;
+        validate_jwt_secret(&jwt_secret)?;
         let jwt_issuer = std::env::var("JWT_ISSUER")?;
 
         let jwt_expiration_minutes: i64 = std::env::var("JWT_EXPIRATION_MINUTES")?.parse()?;
@@ -103,4 +104,27 @@ fn optional_env(name: &str) -> Option<String> {
     std::env::var(name)
         .ok()
         .filter(|value| !value.trim().is_empty())
+}
+
+
+pub(crate) fn validate_jwt_secret(secret: &str) -> Result<(), &'static str> {
+    if secret.as_bytes().len() < 32 {
+        return Err("JWT_SECRET must be at least 32 bytes; use a cryptographically random secret");
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::validate_jwt_secret;
+
+    #[test]
+    fn rejects_jwt_secrets_shorter_than_32_bytes() {
+        assert!(validate_jwt_secret("too-short-secret").is_err());
+    }
+
+    #[test]
+    fn accepts_jwt_secrets_at_least_32_bytes_long() {
+        assert!(validate_jwt_secret("0123456789abcdef0123456789abcdef").is_ok());
+    }
 }
