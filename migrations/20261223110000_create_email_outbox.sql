@@ -4,7 +4,7 @@ CREATE TABLE email_outbox (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     invitation_id UUID NOT NULL REFERENCES invitations(id) ON DELETE RESTRICT,
     message_type VARCHAR(64) NOT NULL,
-    encrypted_payload BYTEA NOT NULL,
+    encrypted_payload BYTEA,
     status VARCHAR(20) NOT NULL DEFAULT 'pending',
     attempt_count INTEGER NOT NULL DEFAULT 0,
     next_attempt_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
@@ -23,7 +23,10 @@ CREATE TABLE email_outbox (
             OR (status <> 'processing' AND locked_until IS NULL)),
     CONSTRAINT chk_email_outbox_sent
         CHECK ((status = 'sent' AND sent_at IS NOT NULL)
-            OR (status <> 'sent' AND sent_at IS NULL))
+            OR (status <> 'sent' AND sent_at IS NULL)),
+    CONSTRAINT chk_email_outbox_payload_lifecycle
+        CHECK ((status = 'sent' AND encrypted_payload IS NULL AND payload_erased_at IS NOT NULL)
+            OR (status <> 'sent' AND encrypted_payload IS NOT NULL AND payload_erased_at IS NULL))
 );
 
 CREATE INDEX idx_email_outbox_pending
