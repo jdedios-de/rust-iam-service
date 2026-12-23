@@ -2,7 +2,8 @@ use std::sync::OnceLock;
 use std::time::Instant;
 
 use prometheus::{
-    Encoder, HistogramOpts, HistogramVec, IntCounterVec, IntGauge, IntGaugeVec, Opts, Registry, TextEncoder,
+    Encoder, HistogramOpts, HistogramVec, IntCounterVec, IntGauge, IntGaugeVec, Opts, Registry,
+    TextEncoder,
 };
 use rocket::{
     Data, Request, Response,
@@ -195,11 +196,25 @@ pub fn set_email_outbox_snapshot(
     oldest_pending_age_seconds: i64,
 ) {
     let metrics = metrics();
-    metrics.email_outbox_states.with_label_values(&["pending"]).set(pending);
-    metrics.email_outbox_states.with_label_values(&["processing"]).set(processing);
-    metrics.email_outbox_states.with_label_values(&["sent"]).set(sent);
-    metrics.email_outbox_states.with_label_values(&["failed"]).set(failed);
-    metrics.email_outbox_oldest_pending_age.set(oldest_pending_age_seconds.max(0));
+    metrics
+        .email_outbox_states
+        .with_label_values(&["pending"])
+        .set(pending);
+    metrics
+        .email_outbox_states
+        .with_label_values(&["processing"])
+        .set(processing);
+    metrics
+        .email_outbox_states
+        .with_label_values(&["sent"])
+        .set(sent);
+    metrics
+        .email_outbox_states
+        .with_label_values(&["failed"])
+        .set(failed);
+    metrics
+        .email_outbox_oldest_pending_age
+        .set(oldest_pending_age_seconds.max(0));
 }
 
 pub fn record_email_outbox_delivery(outcome: &'static str) {

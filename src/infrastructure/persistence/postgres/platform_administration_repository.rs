@@ -72,7 +72,11 @@ impl PlatformAdministrationRepository for PostgresPlatformAdministrationReposito
         operator: &str,
         reason: &str,
     ) -> Result<(), PlatformAdministrationError> {
-        let mut tx = self.pool.begin().await.map_err(|_| PlatformAdministrationError::Persistence)?;
+        let mut tx = self
+            .pool
+            .begin()
+            .await
+            .map_err(|_| PlatformAdministrationError::Persistence)?;
         lock_operations(&mut tx).await?;
 
         let state: Option<(Option<chrono::DateTime<chrono::Utc>>,)> = sqlx::query_as(
@@ -127,7 +131,9 @@ impl PlatformAdministrationRepository for PostgresPlatformAdministrationReposito
             }),
         )
         .await?;
-        tx.commit().await.map_err(|_| PlatformAdministrationError::Persistence)?;
+        tx.commit()
+            .await
+            .map_err(|_| PlatformAdministrationError::Persistence)?;
         Ok(())
     }
 
@@ -137,7 +143,11 @@ impl PlatformAdministrationRepository for PostgresPlatformAdministrationReposito
         operator: &str,
         reason: &str,
     ) -> Result<(), PlatformAdministrationError> {
-        let mut tx = self.pool.begin().await.map_err(|_| PlatformAdministrationError::Persistence)?;
+        let mut tx = self
+            .pool
+            .begin()
+            .await
+            .map_err(|_| PlatformAdministrationError::Persistence)?;
         lock_operations(&mut tx).await?;
         let consumed: bool = sqlx::query_scalar(
             "SELECT consumed_at IS NOT NULL FROM platform_admin_bootstrap_state WHERE singleton = TRUE FOR UPDATE",
@@ -156,7 +166,12 @@ impl PlatformAdministrationRepository for PostgresPlatformAdministrationReposito
         .execute(&mut *tx)
         .await;
         if let Err(error) = inserted {
-            if error.as_database_error().and_then(|db| db.code()).as_deref() == Some("23505") {
+            if error
+                .as_database_error()
+                .and_then(|db| db.code())
+                .as_deref()
+                == Some("23505")
+            {
                 return Err(PlatformAdministrationError::ActiveAdministratorExists);
             }
             return Err(PlatformAdministrationError::Persistence);
@@ -172,7 +187,9 @@ impl PlatformAdministrationRepository for PostgresPlatformAdministrationReposito
             }),
         )
         .await?;
-        tx.commit().await.map_err(|_| PlatformAdministrationError::Persistence)?;
+        tx.commit()
+            .await
+            .map_err(|_| PlatformAdministrationError::Persistence)?;
         Ok(())
     }
 
@@ -182,7 +199,11 @@ impl PlatformAdministrationRepository for PostgresPlatformAdministrationReposito
         operator: &str,
         reason: &str,
     ) -> Result<(), PlatformAdministrationError> {
-        let mut tx = self.pool.begin().await.map_err(|_| PlatformAdministrationError::Persistence)?;
+        let mut tx = self
+            .pool
+            .begin()
+            .await
+            .map_err(|_| PlatformAdministrationError::Persistence)?;
         lock_operations(&mut tx).await?;
         let active_count: i64 = sqlx::query_scalar(
             "SELECT COUNT(*) FROM platform_administrators WHERE status = 'active' AND revoked_at IS NULL",
@@ -216,7 +237,9 @@ impl PlatformAdministrationRepository for PostgresPlatformAdministrationReposito
             }),
         )
         .await?;
-        tx.commit().await.map_err(|_| PlatformAdministrationError::Persistence)?;
+        tx.commit()
+            .await
+            .map_err(|_| PlatformAdministrationError::Persistence)?;
         Ok(())
     }
 
@@ -227,7 +250,11 @@ impl PlatformAdministrationRepository for PostgresPlatformAdministrationReposito
         operator: &str,
         reason: &str,
     ) -> Result<(), PlatformAdministrationError> {
-        let mut tx = self.pool.begin().await.map_err(|_| PlatformAdministrationError::Persistence)?;
+        let mut tx = self
+            .pool
+            .begin()
+            .await
+            .map_err(|_| PlatformAdministrationError::Persistence)?;
         lock_operations(&mut tx).await?;
         let authorized: bool = sqlx::query_scalar(
             r#"SELECT EXISTS (
@@ -283,7 +310,9 @@ impl PlatformAdministrationRepository for PostgresPlatformAdministrationReposito
             }),
         )
         .await?;
-        tx.commit().await.map_err(|_| PlatformAdministrationError::Persistence)?;
+        tx.commit()
+            .await
+            .map_err(|_| PlatformAdministrationError::Persistence)?;
         Ok(())
     }
 }

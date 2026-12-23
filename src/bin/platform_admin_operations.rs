@@ -28,7 +28,9 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         return Err("IAM_BREAK_GLASS_OPERATOR must contain between 1 and 100 characters".into());
     }
     if required_env("IAM_BREAK_GLASS_CONFIRM")? != CONFIRMATION {
-        return Err("IAM_BREAK_GLASS_CONFIRM does not match the required confirmation phrase".into());
+        return Err(
+            "IAM_BREAK_GLASS_CONFIRM does not match the required confirmation phrase".into(),
+        );
     }
 
     let database_url = required_env("DATABASE_URL")?;
@@ -39,11 +41,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     match command.as_str() {
         "bootstrap" if values.len() == 2 => {
             administration
-                .bootstrap_first_administrator(
-                    parse_uuid(&values[0])?,
-                    &operator,
-                    &values[1],
-                )
+                .bootstrap_first_administrator(parse_uuid(&values[0])?, &operator, &values[1])
                 .await?;
             println!("The initial platform administrator was bootstrapped successfully.");
         }

@@ -146,19 +146,40 @@ mod tests {
 
     #[async_trait]
     impl PlatformAdministrationRepository for MockRepository {
-        async fn bootstrap_first_administrator(&self, _: Uuid, _: &str, _: &str) -> Result<(), PlatformAdministrationError> {
+        async fn bootstrap_first_administrator(
+            &self,
+            _: Uuid,
+            _: &str,
+            _: &str,
+        ) -> Result<(), PlatformAdministrationError> {
             self.calls.fetch_add(1, Ordering::SeqCst);
             Ok(())
         }
-        async fn grant_administrator(&self, _: Uuid, _: &str, _: &str) -> Result<(), PlatformAdministrationError> {
+        async fn grant_administrator(
+            &self,
+            _: Uuid,
+            _: &str,
+            _: &str,
+        ) -> Result<(), PlatformAdministrationError> {
             self.calls.fetch_add(1, Ordering::SeqCst);
             Ok(())
         }
-        async fn revoke_administrator(&self, _: Uuid, _: &str, _: &str) -> Result<(), PlatformAdministrationError> {
+        async fn revoke_administrator(
+            &self,
+            _: Uuid,
+            _: &str,
+            _: &str,
+        ) -> Result<(), PlatformAdministrationError> {
             self.calls.fetch_add(1, Ordering::SeqCst);
             Ok(())
         }
-        async fn retry_failed_invitation_email(&self, _: Uuid, _: Uuid, _: &str, _: &str) -> Result<(), PlatformAdministrationError> {
+        async fn retry_failed_invitation_email(
+            &self,
+            _: Uuid,
+            _: Uuid,
+            _: &str,
+            _: &str,
+        ) -> Result<(), PlatformAdministrationError> {
             self.calls.fetch_add(1, Ordering::SeqCst);
             Ok(())
         }
@@ -168,8 +189,13 @@ mod tests {
     async fn rejects_invalid_reason_before_repository_access() {
         let repository = MockRepository::default();
         let use_case = PlatformAdministration::new(repository);
-        let result = use_case.bootstrap_first_administrator(Uuid::new_v4(), "operator", " ").await;
-        assert!(matches!(result, Err(PlatformAdministrationUseCaseError::InvalidReason)));
+        let result = use_case
+            .bootstrap_first_administrator(Uuid::new_v4(), "operator", " ")
+            .await;
+        assert!(matches!(
+            result,
+            Err(PlatformAdministrationUseCaseError::InvalidReason)
+        ));
         assert_eq!(use_case.repository.calls.load(Ordering::SeqCst), 0);
     }
 
@@ -177,8 +203,13 @@ mod tests {
     async fn rejects_invalid_operator_before_repository_access() {
         let repository = MockRepository::default();
         let use_case = PlatformAdministration::new(repository);
-        let result = use_case.grant_administrator(Uuid::new_v4(), " ", "incident response").await;
-        assert!(matches!(result, Err(PlatformAdministrationUseCaseError::InvalidOperator)));
+        let result = use_case
+            .grant_administrator(Uuid::new_v4(), " ", "incident response")
+            .await;
+        assert!(matches!(
+            result,
+            Err(PlatformAdministrationUseCaseError::InvalidOperator)
+        ));
         assert_eq!(use_case.repository.calls.load(Ordering::SeqCst), 0);
     }
 }
