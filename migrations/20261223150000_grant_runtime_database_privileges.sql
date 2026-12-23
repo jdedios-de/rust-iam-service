@@ -7,7 +7,7 @@ RETURNS BOOLEAN
 LANGUAGE plpgsql
 SECURITY DEFINER
 SET search_path = public, pg_temp
-AS $
+AS $task10$
 DECLARE
     v_organization_id UUID;
     v_user_role_id UUID;
@@ -43,7 +43,7 @@ BEGIN
 
     RETURN TRUE;
 END;
-$;
+$task10$;
 
 REVOKE ALL ON FUNCTION create_default_membership_and_user_role(UUID) FROM PUBLIC;
 
@@ -60,7 +60,7 @@ RETURNS BOOLEAN
 LANGUAGE plpgsql
 SECURITY DEFINER
 SET search_path = public, pg_temp
-AS $
+AS $task10$
 DECLARE
     v_platform_actor BOOLEAN;
     v_user_role_id UUID;
@@ -152,7 +152,7 @@ BEGIN
 
     RETURN TRUE;
 END;
-$;
+$task10$;
 
 REVOKE ALL ON FUNCTION reactivate_membership_with_user_role(UUID, UUID, UUID) FROM PUBLIC;
 
@@ -171,7 +171,7 @@ RETURNS UUID
 LANGUAGE plpgsql
 SECURITY DEFINER
 SET search_path = public, pg_temp
-AS $
+AS $task10$
 DECLARE
     v_identity_email TEXT;
     v_identity_status TEXT;
@@ -270,7 +270,7 @@ BEGIN
 
     RETURN v_organization_id;
 END;
-$;
+$task10$;
 
 REVOKE ALL ON FUNCTION accept_invitation_membership(UUID, BIGINT, UUID, BYTEA, TEXT) FROM PUBLIC;
 
