@@ -275,7 +275,9 @@ impl InvitationRepository for PostgresInvitationRepository {
         .map_err(|_| InvitationRepositoryError::Persistence)?;
         let (identity_status, identity_email) =
             identity.ok_or(InvitationRepositoryError::NotFoundOrInvalid)?;
-        if identity_status != "active" || identity_email.trim().to_lowercase() != normalized_email {
+        if identity_status != "active"
+            || !identity_email.trim().eq_ignore_ascii_case(normalized_email)
+        {
             return Err(InvitationRepositoryError::NotFoundOrInvalid);
         }
 
