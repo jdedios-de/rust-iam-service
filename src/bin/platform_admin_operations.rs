@@ -58,7 +58,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
         _ => {
             return Err(
-                "usage: platform-admin-bootstrap <bootstrap|grant|revoke> <identity-uuid> <reason> | retry-outbox <outbox-uuid> <platform-admin-identity-uuid> <reason>".into(),
+                "usage: platform_admin_operations <bootstrap|grant|revoke> <identity-uuid> <reason> | retry-outbox <outbox-uuid> <platform-admin-identity-uuid> <reason>".into(),
             );
         }
     }
