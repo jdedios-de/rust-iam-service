@@ -14,6 +14,7 @@ pub struct AuthRateLimiterState(pub Arc<dyn AuthRateLimiter>);
 
 pub struct LoginRateLimit;
 pub struct RegistrationRateLimit;
+pub struct PasswordChangeRateLimit;
 
 #[rocket::async_trait]
 impl<'r> FromRequest<'r> for LoginRateLimit {
@@ -60,6 +61,31 @@ impl<'r> FromRequest<'r> for RegistrationRateLimit {
         }
     }
 }
+#[rocket::async_trait]
+impl<'r> FromRequest<'r> for PasswordChangeRateLimit {
+    type Error = ();
+
+    async fn from_request(request: &'r Request<'_>) -> Outcome<Self, Self::Error> {
+        let Some(client_ip) = resolve_client_ip(request).await else {
+            return Outcome::Error((Status::ServiceUnavailable, ()));
+        };
+
+        let Some(limiter) = request.rocket().state::<AuthRateLimiterState>() else {
+            return Outcome::Error((Status::ServiceUnavailable, ()));
+        };
+
+        match limiter
+            .0
+            .check(AuthRateLimitScope::PasswordChange, client_ip)
+            .await
+        {
+            Ok(true) => Outcome::Success(PasswordChangeRateLimit),
+            Ok(false) => Outcome::Error((Status::TooManyRequests, ())),
+            Err(_) => Outcome::Error((Status::ServiceUnavailable, ())),
+        }
+    }
+}
+
 #[derive(Serialize)]
 pub struct RateLimitError {
     error: String,
