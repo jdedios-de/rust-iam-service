@@ -89,11 +89,21 @@ impl<'r> FromRequest<'r> for AuthenticatedIdentity {
             Outcome::Success(state) => state,
             _ => return Outcome::Error((Status::ServiceUnavailable, ())),
         };
-        match state.token_verifier.verify(token) {
-            Ok(verified) => Outcome::Success(Self {
-                identity_id: IdentityId::new(verified.identity_id),
-            }),
-            Err(_) => Outcome::Error((Status::Unauthorized, ())),
+        let verified = match state.token_verifier.verify(token) {
+            Ok(verified) => verified,
+            Err(_) => return Outcome::Error((Status::Unauthorized, ())),
+        };
+        let identity_id = IdentityId::new(verified.identity_id);
+        match state.identity_repository.find_by_id(&identity_id).await {
+            Ok(Some(identity))
+                if identity.can_authenticate()
+                    && identity.user_id().as_uuid() == verified.user_id
+                    && identity.auth_version() == verified.auth_version =>
+            {
+                Outcome::Success(Self { identity_id })
+            }
+            Ok(Some(_)) | Ok(None) => Outcome::Error((Status::Unauthorized, ())),
+            Err(_) => Outcome::Error((Status::ServiceUnavailable, ())),
         }
     }
 }
