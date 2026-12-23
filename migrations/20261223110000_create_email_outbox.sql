@@ -26,7 +26,8 @@ CREATE TABLE email_outbox (
             OR (status <> 'sent' AND sent_at IS NULL)),
     CONSTRAINT chk_email_outbox_payload_lifecycle
         CHECK ((status = 'sent' AND encrypted_payload IS NULL AND payload_erased_at IS NOT NULL)
-            OR (status <> 'sent' AND encrypted_payload IS NOT NULL AND payload_erased_at IS NULL))
+            OR (status <> 'sent' AND encrypted_payload IS NOT NULL AND payload_erased_at IS NULL)
+            OR (status = 'failed' AND encrypted_payload IS NULL AND payload_erased_at IS NOT NULL))
 );
 
 CREATE INDEX idx_email_outbox_pending
