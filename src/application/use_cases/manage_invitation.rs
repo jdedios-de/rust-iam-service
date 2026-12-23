@@ -45,7 +45,7 @@ impl<R, G, L, C> ManageInvitation<R, G, L, C>
 where
     R: InvitationRepository,
     G: InvitationTokenGenerator,
-    L: AuthRateLimiter,
+    L: AuthRateLimiter + ?Sized,
     C: PayloadEncryptor,
 {
     pub fn new(
