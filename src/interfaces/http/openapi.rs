@@ -16,9 +16,9 @@ use crate::interfaces::http::routes::{
     },
     identity::{__path_get_self_identity, SelfIdentityError, SelfIdentityResponse},
     invitations::{
-        __path_accept_invitation, __path_create_invitation, __path_revoke_invitation,
+        __path_accept_invitation, __path_create_invitation, __path_list_invitations, __path_revoke_invitation,
         AcceptInvitationRequest, CreateInvitationRequest, InvitationAcceptedResponse,
-        InvitationApiError, InvitationCreatedResponse,
+        InvitationApiError, InvitationCreatedResponse, InvitationListItem, InvitationListResponse,
     },
     roles::{__path_list_tenant_roles, RoleListError, RoleListResponse, RoleSummary},
 };
@@ -37,6 +37,7 @@ use crate::interfaces::http::routes::{
         get_self_identity,
         list_tenant_roles,
         create_invitation,
+        list_invitations,
         revoke_invitation,
         accept_invitation
     ),
@@ -63,7 +64,9 @@ use crate::interfaces::http::routes::{
             CreateInvitationRequest,
             InvitationAcceptedResponse,
             InvitationApiError,
-            InvitationCreatedResponse
+            InvitationCreatedResponse,
+            InvitationListItem,
+            InvitationListResponse
         )
     ),
     tags(
