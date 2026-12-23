@@ -9,6 +9,7 @@ pub mod membership_repository;
 pub mod password_credential_repository;
 pub mod password_hasher;
 pub mod payload_encryptor;
+pub mod platform_administration_repository;
 pub mod refresh_token_generator;
 pub mod refresh_token_repository;
 pub mod registration_transaction;
