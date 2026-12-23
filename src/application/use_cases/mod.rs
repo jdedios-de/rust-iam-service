@@ -5,6 +5,6 @@ pub mod manage_membership;
 pub mod refresh_identity;
 pub mod register_identity;
 
+pub mod manage_invitation;
 #[cfg(test)]
 mod tests;
-pub mod manage_invitation;
