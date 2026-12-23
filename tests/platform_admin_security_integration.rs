@@ -196,6 +196,10 @@ async fn platform_admin_break_glass_boundaries_are_enforced() {
         Err(PlatformAdministrationUseCaseError::NotFoundOrInvalid)
     ));
 
+    let database_principal: String = sqlx::query_scalar("SELECT session_user")
+        .fetch_one(&pool)
+        .await
+        .expect("database principal should be available");
     let audit_count: i64 = sqlx::query_scalar(
         r#"SELECT COUNT(*) FROM security_audit_log
            WHERE event_type IN (
@@ -203,12 +207,14 @@ async fn platform_admin_break_glass_boundaries_are_enforced() {
                'platform_administrator.break_glass_granted',
                'platform_administrator.break_glass_revoked'
            )
-             AND details ->> 'operator' = 'task-10-test'"#,
+             AND details ->> 'operator' = 'task-10-test'
+             AND details ->> 'database_principal' = $1"#,
     )
+    .bind(database_principal)
     .fetch_one(&pool)
     .await
     .expect("platform administrator audit events should be queryable");
-    assert_eq!(audit_count, 4, "successful changes must be audited");
+    assert_eq!(audit_count, 4, "successful changes must include operator and DB principal");
 
     pool.close().await;
 }
