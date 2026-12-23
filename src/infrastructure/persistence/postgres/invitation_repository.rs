@@ -283,30 +283,25 @@ impl InvitationRepository for PostgresInvitationRepository {
             return Err(InvitationRepositoryError::NotFoundOrInvalid);
         }
 
-        let row: Option<(uuid::Uuid, uuid::Uuid, String)> = sqlx::query_as(
-            r#"SELECT inv.id, inv.organization_id, inv.status
-               FROM invitations inv
-               WHERE inv.token_hash = $1
-                 AND LOWER(BTRIM(inv.email)) = $2
-               FOR UPDATE OF inv"#,
+        let row: Option<(
+            uuid::Uuid,
+            uuid::Uuid,
+            String,
+            chrono::DateTime<chrono::Utc>,
+        )> = sqlx::query_as(
+            r#"SELECT invitation_id, organization_id, invitation_status, expires_at
+               FROM find_invitation_by_token($1, $2)"#,
         )
         .bind(token_hash.clone())
         .bind(normalized_email)
         .fetch_optional(&mut *tx)
         .await
         .map_err(|_| InvitationRepositoryError::Persistence)?;
-        let (invitation_id, organization_uuid, status) =
+        let (invitation_id, organization_uuid, status, expires_at) =
             row.ok_or(InvitationRepositoryError::NotFoundOrInvalid)?;
         if status != "pending" {
             return Err(InvitationRepositoryError::NotFoundOrInvalid);
         }
-
-        let expires_at: chrono::DateTime<chrono::Utc> =
-            sqlx::query_scalar("SELECT expires_at FROM invitations WHERE id = $1")
-                .bind(invitation_id)
-                .fetch_one(&mut *tx)
-                .await
-                .map_err(|_| InvitationRepositoryError::Persistence)?;
         if expires_at <= chrono::Utc::now() {
             sqlx::query("UPDATE invitations SET status = 'expired' WHERE id = $1")
                 .bind(invitation_id)
