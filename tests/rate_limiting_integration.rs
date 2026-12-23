@@ -15,7 +15,8 @@ use rust_iam_service::{
         AuthRateLimitScope, AuthRateLimiter, AuthRateLimiterError,
     },
     interfaces::http::rate_limiting::{
-        AuthRateLimiterState, LoginRateLimit, RegistrationRateLimit, too_many_requests,
+        AuthRateLimiterState, LoginRateLimit, PasswordChangeRateLimit, RegistrationRateLimit,
+        too_many_requests,
     },
 };
 
@@ -43,6 +44,7 @@ impl AuthRateLimiter for TestRateLimiter {
         let scope = match scope {
             AuthRateLimitScope::Login => "login",
             AuthRateLimitScope::Registration => "registration",
+            AuthRateLimitScope::PasswordChange => "password_change",
             AuthRateLimitScope::InvitationAcceptance => "invitation_acceptance",
         };
 
@@ -70,6 +72,11 @@ async fn test_register(_limit: RegistrationRateLimit) -> Status {
     Status::NoContent
 }
 
+#[rocket::post("/change-password")]
+async fn test_password_change(_limit: PasswordChangeRateLimit) -> Status {
+    Status::NoContent
+}
+
 fn build_test_rocket() -> Rocket<Build> {
     let rate_limiter: Arc<dyn AuthRateLimiter> = Arc::new(TestRateLimiter::new());
 
@@ -79,7 +86,10 @@ fn build_test_rocket() -> Rocket<Build> {
         .manage(AuthRateLimiterState(rate_limiter))
         .manage(client_ip_config)
         .register("/", rocket::catchers![too_many_requests])
-        .mount("/", rocket::routes![test_login, test_register])
+        .mount(
+            "/",
+            rocket::routes![test_login, test_register, test_password_change],
+        )
 }
 
 #[tokio::test]
@@ -175,5 +185,37 @@ async fn login_and_registration_have_independent_limits() {
         registration_response.status(),
         Status::NoContent,
         "Exhausting the login limit must not exhaust the registration limit"
+    );
+}
+
+
+#[tokio::test]
+async fn password_change_rate_limit_blocks_sixth_request() {
+    let client = Client::tracked(build_test_rocket())
+        .await
+        .expect("Could not create Rocket test client");
+
+    for attempt in 1..=5 {
+        let response = client
+            .post("/change-password")
+            .remote(TEST_REMOTE)
+            .dispatch()
+            .await;
+        assert_eq!(
+            response.status(),
+            Status::NoContent,
+            "Password-change request {attempt} should be allowed"
+        );
+    }
+
+    let response = client
+        .post("/change-password")
+        .remote(TEST_REMOTE)
+        .dispatch()
+        .await;
+    assert_eq!(
+        response.status(),
+        Status::TooManyRequests,
+        "The sixth password-change request should be rate-limited"
     );
 }
