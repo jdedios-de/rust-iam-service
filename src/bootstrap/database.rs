@@ -4,7 +4,5 @@ pub async fn initialize(database_url: &str) -> Result<sqlx::PgPool, Box<dyn std:
     )
     .await?;
 
-    sqlx::migrate!("./migrations").run(&pool).await?;
-
     Ok(pool)
 }
