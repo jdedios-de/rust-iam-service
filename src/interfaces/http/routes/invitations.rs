@@ -2,7 +2,7 @@ use rocket::{
     Request, State,
     http::Status,
     request::{FromRequest, Outcome},
-    post, delete,
+    post, delete, get,
     serde::json::Json,
 };
 use rocket_client_addr::ClientIp;
@@ -34,6 +34,20 @@ pub struct AcceptInvitationRequest {
 pub struct InvitationCreatedResponse {
     pub invitation_id: Uuid,
     pub status: String,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct InvitationListItem {
+    pub invitation_id: Uuid,
+    pub email: String,
+    pub status: String,
+    pub created_at: String,
+    pub expires_at: String,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct InvitationListResponse {
+    pub invitations: Vec<InvitationListItem>,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -150,6 +164,55 @@ pub async fn create_invitation(
         invitation_id: id,
         status: "pending".to_owned(),
     })))
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/v1/organizations/{organization_id}/admin/invitations",
+    tag = "Tenant administration",
+    params(
+        ("organization_id" = Uuid, Path, description = "Organization context"),
+        ("X-Organization-ID" = Uuid, Header, description = "Active tenant context")
+    ),
+    security(("bearer_auth" = [])),
+    responses(
+        (status = 200, description = "Invitation history for the selected organization", body = InvitationListResponse),
+        (status = 400, description = "Invalid organization context"),
+        (status = 401, description = "Missing or invalid access token"),
+        (status = 403, description = "Invitation-read permission denied"),
+        (status = 503, description = "Invitation service unavailable", body = InvitationApiError)
+    )
+)]
+#[get("/<organization_id>/admin/invitations")]
+pub async fn list_invitations(
+    organization_id: String,
+    authorization: TenantAuthorization,
+    state: &State<AppState>,
+) -> Result<Json<InvitationListResponse>, (Status, Json<InvitationApiError>)> {
+    let organization_id = Uuid::parse_str(&organization_id).map_err(|_| {
+        (Status::BadRequest, Json(InvitationApiError { error: "Invalid organization ID".to_owned() }))
+    })?;
+    if authorization.principal().organization_id().as_uuid() != organization_id {
+        return Err((Status::Forbidden, Json(InvitationApiError {
+            error: "Organization context mismatch".to_owned(),
+        })));
+    }
+    authorization.require(PermissionCode::InvitationRead).map_err(|status| {
+        (status, Json(InvitationApiError { error: "Operation is not permitted".to_owned() }))
+    })?;
+    let invitations = invitation_service(state)?.list(
+        authorization.principal().identity_id(),
+        authorization.principal().organization_id(),
+    ).await.map_err(map_error)?;
+    Ok(Json(InvitationListResponse {
+        invitations: invitations.into_iter().map(|invitation| InvitationListItem {
+            invitation_id: invitation.id,
+            email: invitation.email,
+            status: invitation.status,
+            created_at: invitation.created_at.to_rfc3339(),
+            expires_at: invitation.expires_at.to_rfc3339(),
+        }).collect(),
+    }))
 }
 
 #[utoipa::path(
