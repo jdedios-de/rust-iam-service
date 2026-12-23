@@ -14,8 +14,6 @@ use crate::{
 #[derive(Debug, Serialize, ToSchema)]
 pub struct TenantIdentityResponse {
     pub identity_id: Uuid,
-    pub user_id: Uuid,
-    pub email: String,
     pub identity_status: String,
     pub membership_status: String,
     pub joined_at: String,
@@ -29,7 +27,6 @@ pub struct TenantIdentityListResponse {
 #[derive(Debug, Serialize, ToSchema)]
 pub struct TenantMembershipResponse {
     pub identity_id: Uuid,
-    pub email: String,
     pub status: String,
     pub joined_at: String,
 }
@@ -68,8 +65,6 @@ fn map_error(_: TenantDirectoryError) -> (Status, Json<TenantDirectoryApiError>)
 fn identity_response(identity: TenantIdentitySummary) -> TenantIdentityResponse {
     TenantIdentityResponse {
         identity_id: identity.identity_id.as_uuid(),
-        user_id: identity.user_id,
-        email: identity.email,
         identity_status: identity.identity_status,
         membership_status: identity.membership_status,
         joined_at: identity.joined_at.to_rfc3339(),
@@ -79,7 +74,6 @@ fn identity_response(identity: TenantIdentitySummary) -> TenantIdentityResponse 
 fn membership_response(membership: TenantMembershipSummary) -> TenantMembershipResponse {
     TenantMembershipResponse {
         identity_id: membership.identity_id.as_uuid(),
-        email: membership.email,
         status: membership.status,
         joined_at: membership.joined_at.to_rfc3339(),
     }
