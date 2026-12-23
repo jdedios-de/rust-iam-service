@@ -2100,6 +2100,7 @@ dependencies = [
  "prometheus",
  "rand 0.8.8",
  "redis",
+ "ring",
  "rocket",
  "rocket-client-addr",
  "serde",
