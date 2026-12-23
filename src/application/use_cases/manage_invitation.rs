@@ -6,9 +6,11 @@ use crate::{
     application::ports::{
         auth_rate_limiter::{AuthRateLimitScope, AuthRateLimiter, AuthRateLimiterError},
         email_delivery::EmailMessage,
-        invitation_repository::{CreateInvitation, InvitationRepository, InvitationRepositoryError},
+        invitation_repository::{
+            CreateInvitation, InvitationRepository, InvitationRepositoryError,
+        },
         invitation_token_generator::{InvitationTokenGenerationError, InvitationTokenGenerator},
-        payload_encryptor::{PayloadEncryptor, PayloadEncryptionError},
+        payload_encryptor::{PayloadEncryptionError, PayloadEncryptor},
     },
     domain::value_objects::{
         email_address::EmailAddress, identity_id::IdentityId, organization_id::OrganizationId,
@@ -53,7 +55,13 @@ where
         payload_encryptor: C,
         invitation_url_base: String,
     ) -> Self {
-        Self { repository, token_generator, rate_limiter, payload_encryptor, invitation_url_base }
+        Self {
+            repository,
+            token_generator,
+            rate_limiter,
+            payload_encryptor,
+            invitation_url_base,
+        }
     }
 
     /// The invitation and encrypted email are committed atomically. The raw
@@ -66,11 +74,23 @@ where
         request_id: Option<String>,
     ) -> Result<uuid::Uuid, ManageInvitationError> {
         let email = EmailAddress::new(email).map_err(|_| ManageInvitationError::InvalidEmail)?;
-        let token = self.token_generator.generate().map_err(map_generation_error)?;
+        let token = self
+            .token_generator
+            .generate()
+            .map_err(map_generation_error)?;
         let invitation_id = uuid::Uuid::new_v4();
         let expires_at = Utc::now() + Duration::days(7);
-        let separator = if self.invitation_url_base.contains('?') { "&" } else { "?" };
-        let link = format!("{}{}token={}", self.invitation_url_base, separator, token.raw_token());
+        let separator = if self.invitation_url_base.contains('?') {
+            "&"
+        } else {
+            "?"
+        };
+        let link = format!(
+            "{}{}token={}",
+            self.invitation_url_base,
+            separator,
+            token.raw_token()
+        );
         let message = EmailMessage {
             recipient: email.as_str().to_owned(),
             subject: "You have been invited".to_owned(),
@@ -79,19 +99,26 @@ where
                 link
             ),
         };
-        let plaintext = serde_json::to_vec(&message).map_err(|_| ManageInvitationError::Unavailable)?;
-        let encrypted_email_payload = self.payload_encryptor.encrypt(&plaintext).await
+        let plaintext =
+            serde_json::to_vec(&message).map_err(|_| ManageInvitationError::Unavailable)?;
+        let encrypted_email_payload = self
+            .payload_encryptor
+            .encrypt(&plaintext)
+            .await
             .map_err(map_encryption_error)?;
-        self.repository.create(CreateInvitation {
-            id: invitation_id,
-            actor_id,
-            organization_id,
-            email: email.as_str().to_owned(),
-            token_hash: token.token_hash().to_vec(),
-            expires_at,
-            encrypted_email_payload,
-            request_id,
-        }).await.map_err(map_repository_error)?;
+        self.repository
+            .create(CreateInvitation {
+                id: invitation_id,
+                actor_id,
+                organization_id,
+                email: email.as_str().to_owned(),
+                token_hash: token.token_hash().to_vec(),
+                expires_at,
+                encrypted_email_payload,
+                request_id,
+            })
+            .await
+            .map_err(map_repository_error)?;
         Ok(invitation_id)
     }
 
@@ -102,8 +129,10 @@ where
         invitation_id: uuid::Uuid,
         request_id: Option<String>,
     ) -> Result<(), ManageInvitationError> {
-        self.repository.revoke(actor_id, organization_id, invitation_id, request_id)
-            .await.map_err(map_repository_error)
+        self.repository
+            .revoke(actor_id, organization_id, invitation_id, request_id)
+            .await
+            .map_err(map_repository_error)
     }
 
     pub async fn accept(
@@ -118,12 +147,19 @@ where
         if raw_token.len() != 64 || !raw_token.bytes().all(|b| b.is_ascii_hexdigit()) {
             return Err(ManageInvitationError::InvalidToken);
         }
-        let allowed = self.rate_limiter.check(AuthRateLimitScope::InvitationAcceptance, client_ip)
-            .await.map_err(map_rate_limit_error)?;
-        if !allowed { return Err(ManageInvitationError::RateLimited); }
+        let allowed = self
+            .rate_limiter
+            .check(AuthRateLimitScope::InvitationAcceptance, client_ip)
+            .await
+            .map_err(map_rate_limit_error)?;
+        if !allowed {
+            return Err(ManageInvitationError::RateLimited);
+        }
         let token_hash = self.token_generator.hash(raw_token);
-        self.repository.accept(identity_id, email.as_str(), token_hash, request_id)
-            .await.map_err(map_repository_error)
+        self.repository
+            .accept(identity_id, email.as_str(), token_hash, request_id)
+            .await
+            .map_err(map_repository_error)
     }
 }
 
@@ -134,7 +170,9 @@ fn map_encryption_error(_: PayloadEncryptionError) -> ManageInvitationError {
     ManageInvitationError::Unavailable
 }
 fn map_rate_limit_error(error: AuthRateLimiterError) -> ManageInvitationError {
-    match error { AuthRateLimiterError::Unavailable => ManageInvitationError::Unavailable }
+    match error {
+        AuthRateLimiterError::Unavailable => ManageInvitationError::Unavailable,
+    }
 }
 fn map_repository_error(error: InvitationRepositoryError) -> ManageInvitationError {
     match error {
