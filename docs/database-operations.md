@@ -11,7 +11,7 @@ The application uses separate PostgreSQL credentials for schema migrations, norm
 | `iam_runtime` | Long-running IAM HTTP API and outbox worker | Limited DML on identity, credential, session, membership-status, invitation, and outbox tables; read-only authorization catalogue and platform-admin lookup; membership and role writes are restricted to SECURITY DEFINER functions for registration, membership reactivation, and invitation acceptance; these functions assign USER only and validate the applicable actor/invitation state; audit writes only through the append function |
 | `iam_operator` | Offline break-glass binary | Narrow table/column privileges for platform-admin bootstrap/grant/revocation and failed-outbox retry; audit writes only through the append function |
 
-The migration `20261223150000_grant_runtime_database_privileges.sql` applies the runtime and operator grants after the schema exists. The runtime role cannot write platform-administrator grants, platform bootstrap state, role definitions, role-permission mappings, migration metadata, or audit rows directly. It cannot directly insert membership or role-assignment rows or update role assignments. Registration, membership reactivation, and invitation acceptance use narrow database functions that assign USER only and validate the relevant actor or invitation. New tables require explicit privilege decisions in their migration; do not add blanket default DML grants.
+The migration `20261223150000_grant_runtime_database_privileges.sql` applies the runtime and operator grants after the schema exists. The role-provisioning script also revokes `CREATE` on the `public` schema from `PUBLIC`; only the migration role receives `CREATE` there. The runtime role cannot write platform-administrator grants, platform bootstrap state, role definitions, role-permission mappings, migration metadata, or audit rows directly. It cannot directly insert membership or role-assignment rows or update role assignments. Registration, membership reactivation, and invitation acceptance use narrow database functions that assign USER only and validate the relevant actor or invitation. New tables require explicit privilege decisions in their migration; do not add blanket default DML grants.
 
 ## Local Docker Compose setup
 
@@ -35,7 +35,7 @@ The application container is not given `MIGRATOR_DATABASE_URL`, `IAM_BREAK_GLASS
 
 ## Existing PostgreSQL volumes
 
-PostgreSQL initialization scripts run only when the data directory is first initialized. **Do not delete an existing volume to create these roles.** Preserve the data and provision the roles using the controlled bootstrap account:
+PostgreSQL initialization scripts run only when the data directory is first initialized. **Do not delete an existing volume to create these roles.** Preserve the data and provision the roles using the controlled bootstrap account. The script is designed to be repeatable: it updates the role passwords and transfers only IAM application objects, leaving extension-owned objects and database ownership untouched:
 
 1. Ensure the current PostgreSQL container has the new role-password environment variables from `.env` (recreate the container if needed; do not remove its volume).
 2. Run the mounted role-provisioning script manually:
