@@ -38,7 +38,7 @@ The URL base must use HTTPS. HTTP is accepted only for localhost development. Th
 7. Temporary provider/network failures are retried with exponential backoff starting at 30 seconds and capped at one hour. The configured attempt limit moves exhausted messages to `failed`. Permanent SMTP rejections are failed immediately.
 8. Expired processing leases are eligible for another worker claim after a process crash.
 
-The invitation expiry remains fixed at seven days from creation; retrying delivery does not extend it. The worker checks that an invitation is still pending and unexpired before sending.
+The invitation link carries its bearer token in the URL fragment (`#token=...`). Browsers do not include fragments in HTTP requests, so reverse proxies and application access logs do not receive the token. The acceptance page must read the fragment and submit the token in the request body; it must not log the fragment. The invitation expiry remains fixed at seven days from creation; retrying delivery does not extend it. The worker checks that an invitation is still pending and unexpired before sending.
 
 ## Delivery guarantees and operations
 
