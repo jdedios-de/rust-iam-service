@@ -1481,7 +1481,8 @@ async fn invitation_acceptance_requires_authentication_and_rejects_unknown_token
 async fn tenant_admin_cannot_suspend_themselves_or_another_admin_membership() {
     let (state, database) = build_test_app_state().await;
     let rate_limiter: Arc<dyn AuthRateLimiter> = Arc::new(AllowAllRateLimiter);
-    let client_ip_config = build_client_ip_config(&[]).expect("valid test client IP configuration");
+    let client_ip_config =
+        build_client_ip_config(&[]).expect("valid test client IP configuration");
     let client = Client::tracked(build_rocket(
         state,
         rate_limiter,
@@ -1536,9 +1537,8 @@ async fn tenant_admin_cannot_suspend_themselves_or_another_admin_membership() {
         .dispatch()
         .await;
     assert_eq!(target_registration.status(), Status::Ok);
-    let target_identity_id: Uuid = sqlx::query_scalar(
-        "SELECT id FROM identities WHERE email = $1",
-    )
+    let target_identity_id: Uuid =
+        sqlx::query_scalar("SELECT id FROM identities WHERE email = $1")
     .bind(&target_email)
     .fetch_one(&database)
     .await
@@ -1656,8 +1656,8 @@ async fn password_change_rolls_back_when_refresh_token_revocation_fails() {
     let original_hash: String = sqlx::query_scalar(
         "SELECT password_hash FROM password_credentials WHERE identity_id = $1",
     )
-            .bind(authenticated_identity_id)
-            .fetch_one(&database)
+    .bind(authenticated_identity_id)
+    .fetch_one(&database)
             .await
             .expect("password credential exists");
 
