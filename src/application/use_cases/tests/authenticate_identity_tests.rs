@@ -102,6 +102,7 @@ impl PasswordCredentialRepository for FakePasswordCredentialRepository {
     async fn update_and_revoke_refresh_tokens(
         &self,
         _credential: &PasswordCredential,
+        _expected_auth_version: i64,
     ) -> Result<(), PasswordCredentialRepositoryError> {
         Ok(())
     }
