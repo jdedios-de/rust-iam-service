@@ -11,7 +11,10 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::{
-    application::use_cases::manage_invitation::ManageInvitationError,
+    application::{
+        ports::token_verifier::TokenVerifier,
+        use_cases::manage_invitation::ManageInvitationError,
+    },
     domain::value_objects::{authorization::PermissionCode, identity_id::IdentityId},
     interfaces::http::{
         app_state::AppState,
