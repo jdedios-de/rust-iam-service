@@ -143,16 +143,18 @@ impl RegistrationTransaction for PostgresRegistrationTransaction {
             db_query_summary = "CREATE default membership and USER role",
             outcome = tracing::field::Empty
         );
-        let create_default_membership = sqlx::query_scalar::<_, bool>(
-            "SELECT create_default_membership_and_user_role($1)",
-        )
-        .bind(identity.id().as_uuid())
-        .fetch_one(&mut *tx)
-        .instrument(membership_span.clone())
-        .await;
+        let create_default_membership =
+            sqlx::query_scalar::<_, bool>("SELECT create_default_membership_and_user_role($1)")
+                .bind(identity.id().as_uuid())
+                .fetch_one(&mut *tx)
+                .instrument(membership_span.clone())
+                .await;
         membership_span.record(
             "outcome",
-            if create_default_membership.as_ref().is_ok_and(|created| *created) {
+            if create_default_membership
+                .as_ref()
+                .is_ok_and(|created| *created)
+            {
                 "success"
             } else {
                 "error"

@@ -338,17 +338,16 @@ impl InvitationRepository for PostgresInvitationRepository {
             return Err(InvitationRepositoryError::NotFoundOrInvalid);
         }
 
-        let accepted_organization: uuid::Uuid = sqlx::query_scalar(
-            "SELECT accept_invitation_membership($1, $2, $3, $4, $5)",
-        )
-        .bind(identity_id.as_uuid())
-        .bind(expected_auth_version)
-        .bind(invitation_id)
-        .bind(token_hash)
-        .bind(normalized_email)
-        .fetch_one(&mut *tx)
-        .await
-        .map_err(|_| InvitationRepositoryError::Persistence)?;
+        let accepted_organization: uuid::Uuid =
+            sqlx::query_scalar("SELECT accept_invitation_membership($1, $2, $3, $4, $5)")
+                .bind(identity_id.as_uuid())
+                .bind(expected_auth_version)
+                .bind(invitation_id)
+                .bind(token_hash)
+                .bind(normalized_email)
+                .fetch_one(&mut *tx)
+                .await
+                .map_err(|_| InvitationRepositoryError::Persistence)?;
         if accepted_organization != organization_uuid {
             return Err(InvitationRepositoryError::Persistence);
         }
