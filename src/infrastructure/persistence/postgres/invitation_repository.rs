@@ -164,7 +164,7 @@ impl InvitationRepository for PostgresInvitationRepository {
 
         // A transaction-scoped advisory lock serializes quota checks per
         // organization without granting the runtime role table UPDATE access.
-        sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))")
+        sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1::uuid::text, 0))")
             .bind(invitation.organization_id.as_uuid())
             .execute(&mut *tx)
             .await

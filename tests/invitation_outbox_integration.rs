@@ -140,7 +140,7 @@ async fn invitation_and_outbox_are_atomic() {
     .fetch_one(&pool)
     .await
     .expect("Could not count pending invitations");
-    let filler_count = (500_i64 - pending_count).max(0) as i32;
+    let filler_count = (499_i64 - pending_count).max(0) as i32;
     let quota_prefix = Uuid::new_v4().to_string();
     sqlx::query(
         r#"INSERT INTO invitations (organization_id, email, token_hash, created_by, expires_at)
@@ -159,17 +159,54 @@ async fn invitation_and_outbox_are_atomic() {
     .await
     .expect("Could not prepare organization quota fixture");
 
-    let quota_result = repository.create(CreateInvitation {
-        id: Uuid::new_v4(),
+    let concurrent_ids = [Uuid::new_v4(), Uuid::new_v4()];
+    let create_a = repository.create(CreateInvitation {
+        id: concurrent_ids[0],
         actor_id,
         organization_id,
-        email: format!("quota-check-{}@example.test", Uuid::new_v4()),
+        email: format!("quota-race-a-{}@example.test", Uuid::new_v4()),
         token_hash: Sha256::digest(Uuid::new_v4().as_bytes()).to_vec(),
         expires_at: Utc::now() + Duration::days(7),
         encrypted_email_payload: vec![9, 9, 9],
         request_id: None,
-    }).await;
-    assert!(matches!(quota_result, Err(InvitationRepositoryError::QuotaExceeded)));
+    });
+    let create_b = repository.create(CreateInvitation {
+        id: concurrent_ids[1],
+        actor_id,
+        organization_id,
+        email: format!("quota-race-b-{}@example.test", Uuid::new_v4()),
+        token_hash: Sha256::digest(Uuid::new_v4().as_bytes()).to_vec(),
+        expires_at: Utc::now() + Duration::days(7),
+        encrypted_email_payload: vec![8, 8, 8],
+        request_id: None,
+    });
+    let (result_a, result_b) = tokio::join!(create_a, create_b);
+    if pending_count <= 499 {
+        assert_ne!(result_a.is_ok(), result_b.is_ok(), "only one concurrent invitation may consume the final organization quota slot");
+        assert!(
+            matches!(result_a, Err(InvitationRepositoryError::QuotaExceeded))
+                || matches!(result_b, Err(InvitationRepositoryError::QuotaExceeded)),
+            "the competing request must be rejected by the quota"
+        );
+    } else {
+        assert!(matches!(result_a, Err(InvitationRepositoryError::QuotaExceeded)));
+        assert!(matches!(result_b, Err(InvitationRepositoryError::QuotaExceeded)));
+    }
+
+    for (id, result) in concurrent_ids.into_iter().zip([result_a, result_b]) {
+        if result.is_ok() {
+            sqlx::query("DELETE FROM email_outbox WHERE invitation_id = $1")
+                .bind(id)
+                .execute(&pool)
+                .await
+                .expect("Could not clean concurrent quota outbox");
+            sqlx::query("DELETE FROM invitations WHERE id = $1")
+                .bind(id)
+                .execute(&pool)
+                .await
+                .expect("Could not clean concurrent quota invitation");
+        }
+    }
 
     // Two simultaneous claimers must not own the same row. Expiring the first
     // lease permits a new fencing token; the stale token cannot complete it.
