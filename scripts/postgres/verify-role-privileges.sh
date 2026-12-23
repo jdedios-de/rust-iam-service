@@ -30,6 +30,10 @@ assert_true "runtime can append audit events through the controlled function" "$
     "SELECT has_function_privilege(current_user, 'append_security_audit_event(text,uuid,uuid,text,inet,jsonb)', 'EXECUTE')"
 assert_true "runtime cannot insert role assignments directly" "$IAM_RUNTIME_DATABASE_URL" \
     "SELECT NOT has_table_privilege(current_user, 'identity_roles', 'INSERT')"
+assert_true "runtime cannot update role assignments directly" "$IAM_RUNTIME_DATABASE_URL" \
+    "SELECT NOT has_table_privilege(current_user, 'identity_roles', 'UPDATE')"
+assert_true "runtime cannot create memberships directly" "$IAM_RUNTIME_DATABASE_URL" \
+    "SELECT NOT has_table_privilege(current_user, 'identity_organizations', 'INSERT')"
 assert_true "runtime cannot change platform administrator grants directly" "$IAM_RUNTIME_DATABASE_URL" \
     "SELECT NOT has_table_privilege(current_user, 'platform_administrators', 'UPDATE')"
 assert_true "runtime cannot change platform bootstrap state" "$IAM_RUNTIME_DATABASE_URL" \
@@ -51,6 +55,8 @@ assert_true "operator can execute the controlled audit append function" "$IAM_OP
     "SELECT has_function_privilege(current_user, 'append_security_audit_event(text,uuid,uuid,text,inet,jsonb)', 'EXECUTE')"
 assert_true "operator cannot read password hashes" "$IAM_OPERATOR_DATABASE_URL" \
     "SELECT NOT has_column_privilege(current_user, 'password_credentials', 'password_hash', 'SELECT')"
+assert_true "operator cannot change identity status" "$IAM_OPERATOR_DATABASE_URL" \
+    "SELECT NOT has_column_privilege(current_user, 'identities', 'status', 'UPDATE')"
 assert_true "operator cannot read invitation token hashes" "$IAM_OPERATOR_DATABASE_URL" \
     "SELECT NOT has_column_privilege(current_user, 'invitations', 'token_hash', 'SELECT')"
 assert_true "operator cannot assign tenant roles" "$IAM_OPERATOR_DATABASE_URL" \
@@ -67,6 +73,7 @@ DECLARE
     v_identity_id UUID := gen_random_uuid();
     v_user_id UUID := gen_random_uuid();
     v_invitation_id UUID := gen_random_uuid();
+    v_refresh_token_id UUID := gen_random_uuid();
     v_organization_id UUID;
     v_email TEXT := 'runtime-role-probe-' || gen_random_uuid()::text || '@example.invalid';
     v_token_hash BYTEA := digest(gen_random_uuid()::text, 'sha256');
@@ -74,7 +81,26 @@ BEGIN
     INSERT INTO identities (id, user_id, email, status, auth_version)
     VALUES (v_identity_id, v_user_id, v_email, 'active', 1);
 
+    INSERT INTO password_credentials (id, identity_id, password_hash)
+    VALUES (gen_random_uuid(), v_identity_id, 'ci-runtime-probe-hash');
+
+    INSERT INTO refresh_tokens (
+        id, identity_id, token_hash, family_id, expires_at
+    )
+    VALUES (
+        v_refresh_token_id, v_identity_id, digest(gen_random_uuid()::text, 'sha256'),
+        gen_random_uuid(), NOW() + INTERVAL '1 day'
+    );
+
     PERFORM create_default_membership_and_user_role(v_identity_id);
+
+    UPDATE password_credentials
+       SET password_hash = 'ci-runtime-probe-updated-hash', updated_at = NOW()
+     WHERE identity_id = v_identity_id;
+
+    UPDATE refresh_tokens
+       SET revoked_at = NOW()
+     WHERE id = v_refresh_token_id;
 
     SELECT id INTO STRICT v_organization_id
       FROM organizations
