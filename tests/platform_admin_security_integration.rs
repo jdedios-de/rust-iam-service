@@ -1,19 +1,16 @@
 use rust_iam_service::{
     application::{
         ports::membership_administration_repository::{
-            IdentityStatusChange, MembershipAdministrationError, MembershipStatusChange,
-            MembershipAdministrationRepository,
+            IdentityStatusChange, MembershipAdministrationError,
+            MembershipAdministrationRepository, MembershipStatusChange,
         },
         use_cases::{
-            platform_administration::{
-                PlatformAdministration, PlatformAdministrationUseCaseError,
-            },
+            platform_administration::{PlatformAdministration, PlatformAdministrationUseCaseError},
             register_identity::{RegisterIdentity, RegisterIdentityCommand},
         },
     },
     domain::value_objects::{
-        identity_id::IdentityId, identity_status::IdentityStatus,
-        organization_id::OrganizationId,
+        identity_id::IdentityId, identity_status::IdentityStatus, organization_id::OrganizationId,
     },
     infrastructure::persistence::postgres::{
         membership_administration_repository::PostgresMembershipAdministrationRepository,
@@ -55,9 +52,8 @@ async fn platform_admin_break_glass_boundaries_are_enforced() {
     let tenant_admin = register_identity(&pool, "tenant-admin");
     let inactive_identity = register_identity(&pool, "inactive-target");
 
-    let operations = PlatformAdministration::new(
-        PostgresPlatformAdministrationRepository::new(pool.clone()),
-    );
+    let operations =
+        PlatformAdministration::new(PostgresPlatformAdministrationRepository::new(pool.clone()));
 
     operations
         .bootstrap_first_administrator(
@@ -69,11 +65,7 @@ async fn platform_admin_break_glass_boundaries_are_enforced() {
         .expect("the first administrator should bootstrap successfully");
 
     let repeated_bootstrap = operations
-        .bootstrap_first_administrator(
-            second_admin,
-            "task-10-test",
-            "bootstrap replay attempt",
-        )
+        .bootstrap_first_administrator(second_admin, "task-10-test", "bootstrap replay attempt")
         .await;
     assert!(matches!(
         repeated_bootstrap,
@@ -138,11 +130,7 @@ async fn platform_admin_break_glass_boundaries_are_enforced() {
         .expect("a second administrator should be grantable");
 
     let duplicate_grant = operations
-        .grant_administrator(
-            second_admin,
-            "task-10-test",
-            "duplicate grant attempt",
-        )
+        .grant_administrator(second_admin, "task-10-test", "duplicate grant attempt")
         .await;
     assert!(matches!(
         duplicate_grant,
@@ -214,7 +202,10 @@ async fn platform_admin_break_glass_boundaries_are_enforced() {
     .fetch_one(&pool)
     .await
     .expect("platform administrator audit events should be queryable");
-    assert_eq!(audit_count, 4, "successful changes must include operator and DB principal");
+    assert_eq!(
+        audit_count, 4,
+        "successful changes must include operator and DB principal"
+    );
 
     pool.close().await;
 }
