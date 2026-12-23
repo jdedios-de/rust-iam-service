@@ -131,8 +131,8 @@ async fn invitation_and_outbox_are_atomic() {
     assert_eq!(successful_invitation_count, 1);
     assert_eq!(successful_outbox_count, 1);
 
-    // The per-organization quota is enforced while holding the organization
-    // row lock. Fill only the remaining slots so this test is repeatable.
+    // The per-organization quota is enforced while holding a transaction-scoped
+    // advisory lock for this organization. Fill only the remaining slots so this test is repeatable.
     let pending_count: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM invitations WHERE organization_id = $1 AND status = 'pending' AND expires_at > NOW()",
     )
@@ -189,8 +189,8 @@ async fn invitation_and_outbox_are_atomic() {
             "the competing request must be rejected by the quota"
         );
     } else {
-        assert!(matches!(result_a, Err(InvitationRepositoryError::QuotaExceeded)));
-        assert!(matches!(result_b, Err(InvitationRepositoryError::QuotaExceeded)));
+        assert!(matches!(result_a.as_ref(), Err(InvitationRepositoryError::QuotaExceeded)));
+        assert!(matches!(result_b.as_ref(), Err(InvitationRepositoryError::QuotaExceeded)));
     }
 
     for (id, result) in concurrent_ids.into_iter().zip([result_a, result_b]) {
