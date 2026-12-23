@@ -28,6 +28,7 @@ use crate::infrastructure::{
         invitation_repository::PostgresInvitationRepository,
         membership_administration_repository::PostgresMembershipAdministrationRepository,
         refresh_token_repository::PostgresRefreshTokenRepository,
+        role_repository::PostgresRoleRepository,
     },
     security::{
         argon2_password_hasher::Argon2PasswordHasher, dummy_password::generate_random_secret,
@@ -161,6 +162,8 @@ pub async fn build_app(_config: AppConfig) -> Result<AppComponents, Box<dyn std:
     let database = pool.clone();
     let state = AppState {
         authorization_repository: Arc::new(PostgresAuthorizationRepository::new(pool.clone())),
+        identity_repository: Arc::new(crate::infrastructure::persistence::postgres::identity_repository::PostgresIdentityRepository::new(pool.clone())),
+        role_repository: Arc::new(PostgresRoleRepository::new(pool.clone())),
         register_identity,
         authenticate_identity,
         refresh_identity,
