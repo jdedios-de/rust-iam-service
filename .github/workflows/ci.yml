@@ -83,4 +83,6 @@ jobs:
         run: cargo build --locked
 
       - name: Run tests
-        run: cargo test --locked --all-targets
+        # Tracing callsite interest is process-wide; serial execution avoids
+        # races between span-capture tests and other tracing-instrumented tests.
+        run: RUST_TEST_THREADS=1 cargo test --locked --all-targets
