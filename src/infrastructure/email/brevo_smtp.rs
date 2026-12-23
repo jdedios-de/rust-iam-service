@@ -33,13 +33,16 @@ impl BrevoSmtpEmailDelivery {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::InvalidInput,
                 "invalid sender address",
-            )
-            .into());
+            ));
         }
         let roots = RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-        let tls_config = ClientConfig::builder()
-            .with_root_certificates(roots)
-            .with_no_client_auth();
+        let tls_config = ClientConfig::builder_with_provider(Arc::new(
+            rustls::crypto::ring::default_provider(),
+        ))
+        .with_safe_default_protocol_versions()
+        .map_err(|_| std::io::Error::other("invalid TLS protocol configuration"))?
+        .with_root_certificates(roots)
+        .with_no_client_auth();
         Ok(Self {
             host,
             port,
