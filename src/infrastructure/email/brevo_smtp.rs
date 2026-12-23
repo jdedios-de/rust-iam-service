@@ -22,6 +22,9 @@ pub struct BrevoSmtpEmailDelivery {
 }
 
 impl BrevoSmtpEmailDelivery {
+    // rustls currently deprecates its ring provider because it lacks post-quantum
+    // algorithms; this service explicitly enables ring and uses it intentionally.
+    #[allow(deprecated)]
     pub fn new(
         host: String,
         port: u16,
@@ -36,9 +39,13 @@ impl BrevoSmtpEmailDelivery {
             ));
         }
         let roots = RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-        let tls_config = ClientConfig::builder()
-            .with_root_certificates(roots)
-            .with_no_client_auth();
+        let tls_config = ClientConfig::builder_with_provider(Arc::new(
+            rustls::crypto::ring::default_provider(),
+        ))
+        .with_safe_default_protocol_versions()
+        .map_err(|_| std::io::Error::other("invalid TLS protocol configuration"))?
+        .with_root_certificates(roots)
+        .with_no_client_auth();
         Ok(Self {
             host,
             port,
