@@ -1,7 +1,7 @@
 # Task 10 security review and production-readiness findings
 
 **Review target:** PR #46, including the follow-up database privilege separation changes  
-**Review type:** read-only code, migration, container, CI, and operational-documentation review  
+**Review type:** code, migration, container, CI, and operational-documentation review with targeted remediation  
 **Disposition:** the original database privilege blocker has been addressed in code by separating migration, runtime, and operator credentials. The new path still requires local validation against both a fresh and an existing PostgreSQL volume. Account-aware quotas, outbox lease handling, and independent audit/operational controls remain open. The service is **not yet production-ready**.
 
 This document distinguishes implemented controls from residual risks. A green CI run proves that the configured build, lint, test, and container checks pass; it does not prove that production database privileges, secret distribution, backup recovery, or external audit retention are correctly configured.
@@ -21,9 +21,9 @@ This document distinguishes implemented controls from residual risks. A green CI
 
 ### HIGH — Runtime database credentials have migration-level privileges
 
-The original startup path used the API pool to run migrations with the Compose PostgreSQL bootstrap superuser. PR #46 now adds a dedicated `iam_migrate` binary and one-shot Compose migration service, removes migration execution from API startup, provisions separate `iam_migrator`, `iam_runtime`, and `iam_operator` roles, and grants the runtime/operator roles narrowly scoped table and column privileges. The API receives only `DATABASE_URL` for `iam_runtime`; migration and break-glass URLs are not passed into the API container.
+The original startup path used the API pool to run migrations with the Compose PostgreSQL bootstrap superuser. PR #46 now adds a dedicated `iam_migrate` binary and one-shot Compose migration service, removes migration execution from API startup, provisions separate `iam_migrator`, `iam_runtime`, and `iam_operator` roles, and grants the runtime/operator roles narrowly scoped table and column privileges. The API receives only `DATABASE_URL` for `iam_runtime`; migration and break-glass URLs are not passed into the API container. Registration now calls a narrow `SECURITY DEFINER` function that creates only the default organization membership and USER role; the runtime role cannot directly insert arbitrary membership or role-assignment rows.
 
-**Impact:** compromise of the API process can become compromise of the entire database, including authorization state and the audit chain.
+**Residual impact:** a compromised API process can still affect identity, credential, session, membership, invitation, and outbox data. The split removes schema ownership and direct control over platform-admin grants, role-permission mappings, migration metadata, and audit rows from the runtime role. The separate migration and operator credentials remain high-value deployment secrets.
 
 **Validation required:** run `docker compose config`; start from a clean test volume and confirm role creation, migrations, and API startup; then validate the upgrade path against a copy of an existing volume without deleting it. Confirm the runtime role cannot alter platform-admin grants, role-permission mappings, migration metadata, or audit rows, and confirm the operator binary works with `iam_operator` only.
 
