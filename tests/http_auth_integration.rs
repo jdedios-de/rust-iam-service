@@ -2077,3 +2077,87 @@ async fn verify_rejects_access_token_for_locked_identity() {
 
     database.close().await;
 }
+
+
+#[tokio::test]
+async fn password_change_rejects_access_token_for_locked_identity() {
+    let (state, database) = build_test_app_state().await;
+    let rate_limiter: Arc<dyn AuthRateLimiter> = Arc::new(AllowAllRateLimiter);
+    let client_ip_config = build_client_ip_config(&[]).expect("valid test client IP configuration");
+    let client = Client::tracked(build_rocket(
+        state,
+        rate_limiter,
+        client_ip_config,
+        database.clone(),
+    ))
+    .await
+    .expect("Could not create Rocket test client");
+
+    let email = format!("password-change-locked-{}@example.com", Uuid::new_v4());
+    let password = "StrongPassword123!";
+    let registration = client
+        .post("/api/v1/auth/register")
+        .remote(TEST_REMOTE)
+        .header(ContentType::JSON)
+        .body(
+            json!({
+                "user_id": Uuid::new_v4(),
+                "email": email,
+                "password": password
+            })
+            .to_string(),
+        )
+        .dispatch()
+        .await;
+    assert_eq!(registration.status(), Status::Ok);
+
+    let login = client
+        .post("/api/v1/auth/login")
+        .remote(TEST_REMOTE)
+        .header(ContentType::JSON)
+        .body(json!({"email": email, "password": password}).to_string())
+        .dispatch()
+        .await;
+    assert_eq!(login.status(), Status::Ok);
+    let body: Value =
+        serde_json::from_str(&login.into_string().await.expect("login response body"))
+            .expect("valid login response");
+    let access_token = body["access_token"]
+        .as_str()
+        .expect("access token")
+        .to_owned();
+    let identity_id = Uuid::parse_str(body["identity_id"].as_str().expect("identity id"))
+        .expect("valid identity id");
+
+    sqlx::query("UPDATE identities SET status = 'locked' WHERE id = $1")
+        .bind(identity_id)
+        .execute(&database)
+        .await
+        .expect("lock identity");
+
+    let response = client
+        .post("/api/v1/auth/change-password")
+        .remote(TEST_REMOTE)
+        .header(ContentType::JSON)
+        .header(Header::new(
+            "Authorization",
+            format!("Bearer {access_token}"),
+        ))
+        .body(
+            json!({
+                "current_password": password,
+                "new_password": "NewStrongPassword456!"
+            })
+            .to_string(),
+        )
+        .dispatch()
+        .await;
+
+    assert_eq!(
+        response.status(),
+        Status::Unauthorized,
+        "password changes must reject tokens for locked identities"
+    );
+
+    database.close().await;
+}
