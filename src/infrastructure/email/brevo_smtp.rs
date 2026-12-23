@@ -1,6 +1,6 @@
-use std::{io::{Read, Write}, net::TcpStream, sync::Arc, time::Duration};
+use std::{\n    io::{Read, Write},\n    net::TcpStream,\n    sync::Arc,\n    time::Duration,\n};
 
-use base64::{engine::general_purpose::STANDARD, Engine as _};
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use rustls::{ClientConfig, ClientConnection, RootCertStore, StreamOwned};
 use tokio::task;
 
@@ -25,7 +25,11 @@ impl BrevoSmtpEmailDelivery {
         sender: String,
     ) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
         if !validate_header(&sender) {
-            return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "invalid sender address").into());
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "invalid sender address",
+            )
+            .into());
         }
         let roots = RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
         let tls_config = ClientConfig::builder()
@@ -65,21 +69,45 @@ impl BrevoSmtpEmailDelivery {
         expect_response(&mut stream, &[220])?;
         command(&mut stream, "EHLO rust-iam-service\r\n", &[250])?;
         command(&mut stream, "AUTH LOGIN\r\n", &[334])?;
-        command(&mut stream, &format!("{}\r\n", STANDARD.encode(&self.username)), &[334])?;
-        command(&mut stream, &format!("{}\r\n", STANDARD.encode(&self.password)), &[235])?;
-        command(&mut stream, &format!("MAIL FROM:<{}>\r\n", self.sender), &[250])?;
-        command(&mut stream, &format!("RCPT TO:<{}>\r\n", message.recipient), &[250, 251])?;
+        command(
+            &mut stream,
+            &format!("{}\r\n", STANDARD.encode(&self.username)),
+            &[334],
+        )?;
+        command(
+            &mut stream,
+            &format!("{}\r\n", STANDARD.encode(&self.password)),
+            &[235],
+        )?;
+        command(
+            &mut stream,
+            &format!("MAIL FROM:<{}>\r\n", self.sender),
+            &[250],
+        )?;
+        command(
+            &mut stream,
+            &format!("RCPT TO:<{}>\r\n", message.recipient),
+            &[250, 251],
+        )?;
         command(&mut stream, "DATA\r\n", &[354])?;
 
         let body = message.text_body.replace("\r\n", "\n").replace('\r', "\n");
-        let escaped_body = body.lines().map(|line| {
-            if line.starts_with('.') { format!(".{line}") } else { line.to_owned() }
-        }).collect::<Vec<_>>().join("\r\n");
+        let escaped_body = body
+            .lines()
+            .map(|line| {
+                if line.starts_with('.') {
+                    format!(".{line}")
+                } else {
+                    line.to_owned()
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("\r\n");
         let payload = format!(
             "From: <{}>\r\nTo: <{}>\r\nSubject: {}\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: 8bit\r\n\r\n{}\r\n.\r\n",
             self.sender, message.recipient, message.subject, escaped_body
         );
-        stream.write_all(payload.as_bytes()).map_err(|_| EmailDeliveryError::Transient)?;
+        stream\n            .write_all(payload.as_bytes())\n            .map_err(|_| EmailDeliveryError::Transient)?;
         stream.flush().map_err(|_| EmailDeliveryError::Transient)?;
         expect_response(&mut stream, &[250])?;
         let _ = command(&mut stream, "QUIT\r\n", &[221]);
@@ -106,24 +134,21 @@ fn command<S: Read + Write>(
     value: &str,
     accepted: &[u16],
 ) -> Result<(), EmailDeliveryError> {
-    stream.write_all(value.as_bytes()).map_err(|_| EmailDeliveryError::Transient)?;
+    stream\n        .write_all(value.as_bytes())\n        .map_err(|_| EmailDeliveryError::Transient)?;
     stream.flush().map_err(|_| EmailDeliveryError::Transient)?;
     expect_response(stream, accepted)
 }
 
-fn expect_response<S: Read>(
-    stream: &mut S,
-    accepted: &[u16],
-) -> Result<(), EmailDeliveryError> {
+fn expect_response<S: Read>(stream: &mut S, accepted: &[u16]) -> Result<(), EmailDeliveryError> {
     let mut response = Vec::new();
     let mut line = Vec::new();
     loop {
         let mut byte = [0u8; 1];
-        stream.read_exact(&mut byte).map_err(|_| EmailDeliveryError::Transient)?;
+        stream\n            .read_exact(&mut byte)\n            .map_err(|_| EmailDeliveryError::Transient)?;
         line.push(byte[0]);
         if byte[0] == b'\n' {
             response.extend_from_slice(&line);
-            let code = line.get(0..3)
+            let code = line\n                .get(0..3)
                 .and_then(|digits| std::str::from_utf8(digits).ok())
                 .and_then(|digits| digits.parse::<u16>().ok())
                 .ok_or(EmailDeliveryError::Transient)?;
