@@ -127,7 +127,7 @@ impl IdentityRepository for PostgresIdentityRepository {
         user_id: &UserId,
     ) -> Result<Option<Identity>, IdentityRepositoryError> {
         let row = sqlx::query(
-            "SELECT id, user_id, email, status, created_at, updated_at FROM identities WHERE user_id = $1"
+            "SELECT id, user_id, email, status, auth_version, created_at, updated_at FROM identities WHERE user_id = $1"
         )
         .bind(user_id.as_uuid())
         .fetch_optional(&self.pool)
@@ -151,7 +151,7 @@ impl IdentityRepository for PostgresIdentityRepository {
         );
 
         let query_result = sqlx::query(
-            "SELECT id, user_id, email, status, created_at, updated_at FROM identities WHERE email = $1"
+            "SELECT id, user_id, email, status, auth_version, created_at, updated_at FROM identities WHERE email = $1"
         )
         .bind(email.as_str())
         .fetch_optional(&self.pool)
