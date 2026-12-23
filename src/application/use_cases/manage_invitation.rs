@@ -33,7 +33,7 @@ pub enum ManageInvitationError {
     AlreadyPending,
 }
 
-pub struct ManageInvitation<R, G, L, C> {
+pub struct ManageInvitation<R, G, L: ?Sized, C> {
     repository: R,
     token_generator: G,
     rate_limiter: Arc<L>,
