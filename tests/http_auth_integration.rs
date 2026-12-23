@@ -1345,6 +1345,7 @@ async fn tenant_admin_can_create_list_and_revoke_invitations_over_http() {
         .post(format!(
             "/api/v1/organizations/{organization_id}/admin/invitations"
         ))
+        .remote(TEST_REMOTE)
         .header(auth.clone())
         .header(tenant.clone())
         .header(ContentType::JSON)
