@@ -2012,3 +2012,76 @@ async fn refresh_rotation_waits_for_identity_status_change() {
             .expect("refresh token count remains queryable");
     assert_eq!(token_count, 1, "no replacement refresh token is issued");
 }
+
+
+#[tokio::test]
+async fn verify_rejects_access_token_for_locked_identity() {
+    let (state, database) = build_test_app_state().await;
+    let rate_limiter: Arc<dyn AuthRateLimiter> = Arc::new(AllowAllRateLimiter);
+    let client_ip_config =
+        build_client_ip_config(&[]).expect("valid test client IP configuration");
+    let rocket = build_rocket(state, rate_limiter, client_ip_config, database.clone());
+    let client = Client::tracked(rocket)
+        .await
+        .expect("Could not create Rocket test client");
+
+    let email = format!("verify-locked-{}@example.com", Uuid::new_v4());
+    let password = "StrongPassword123!";
+    let user_id = Uuid::new_v4();
+    let registration = client
+        .post("/api/v1/auth/register")
+        .remote(TEST_REMOTE)
+        .header(ContentType::JSON)
+        .body(
+            json!({"user_id": user_id, "email": email, "password": password}).to_string(),
+        )
+        .dispatch()
+        .await;
+    assert_eq!(registration.status(), Status::Ok);
+
+    let login = client
+        .post("/api/v1/auth/login")
+        .remote(TEST_REMOTE)
+        .header(ContentType::JSON)
+        .body(json!({"email": email, "password": password}).to_string())
+        .dispatch()
+        .await;
+    assert_eq!(login.status(), Status::Ok);
+    let body: Value = serde_json::from_str(
+        &login.into_string().await.expect("login response body"),
+    )
+    .expect("valid login response");
+    let access_token = body["access_token"]
+        .as_str()
+        .expect("access token")
+        .to_owned();
+    let identity_id = Uuid::parse_str(
+        body["identity_id"].as_str().expect("identity id"),
+    )
+    .expect("valid identity id");
+
+    let updated = sqlx::query(
+        "UPDATE identities SET status = 'locked', updated_at = NOW() WHERE id = $1",
+    )
+    .bind(identity_id)
+    .execute(&database)
+    .await
+    .expect("lock identity");
+    assert_eq!(updated.rows_affected(), 1);
+
+    let verification = client
+        .get("/api/v1/auth/verify")
+        .header(Header::new(
+            "Authorization",
+            format!("Bearer {access_token}"),
+        ))
+        .dispatch()
+        .await;
+    assert_eq!(
+        verification.status(),
+        Status::Unauthorized,
+        "verify must reject a validly signed token when its identity is locked"
+    );
+
+    database.close().await;
+}
