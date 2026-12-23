@@ -120,25 +120,44 @@ pub(crate) fn is_secure_invitation_url(value: &str) -> bool {
         return false;
     }
 
-    let host_port = authority;
-    let host = if let Some(bracketed) = host_port.strip_prefix('[') {
-        let Some((host, _)) = bracketed.split_once(']') else {
+    let (host, port, is_ipv6) = if let Some(bracketed) = authority.strip_prefix('[') {
+        let Some((host, suffix)) = bracketed.split_once(']') else {
             return false;
         };
-        host
+        let port = if suffix.is_empty() {
+            None
+        } else if let Some(port) = suffix.strip_prefix(':') {
+            Some(port)
+        } else {
+            return false;
+        };
+        (host, port, true)
     } else {
-        host_port.split(':').next().unwrap_or_default()
+        let mut parts = authority.split(':');
+        let host = parts.next().unwrap_or_default();
+        let port = parts.next();
+        if parts.next().is_some() {
+            return false;
+        }
+        (host, port, false)
     };
-    if host.is_empty() {
+
+    if host.is_empty()
+        || (is_ipv6 && host.parse::<std::net::Ipv6Addr>().is_err())
+        || (!is_ipv6
+            && !host
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'.' || byte == b'-'))
+        || port.is_some_and(|port| port.parse::<u16>().is_err())
+    {
         return false;
     }
 
     if scheme.eq_ignore_ascii_case("https") {
         return true;
     }
-    scheme.eq_ignore_ascii_case("http") && host.eq_ignore_ascii_case("localhost")
+    !is_ipv6 && scheme.eq_ignore_ascii_case("http") && host.eq_ignore_ascii_case("localhost")
 }
-
 pub(crate) fn validate_jwt_secret(secret: &str) -> Result<(), &'static str> {
     if secret.as_bytes().len() < 32 {
         return Err("JWT_SECRET must be at least 32 bytes; use a cryptographically random secret");
@@ -174,6 +193,8 @@ mod tests {
         assert!(!is_secure_invitation_url("https:///invitations"));
         assert!(!is_secure_invitation_url("https://:443/invitations"));
         assert!(!is_secure_invitation_url("https://bad host/invitations"));
+        assert!(!is_secure_invitation_url("https://example.com:invalid/invitations"));
+        assert!(!is_secure_invitation_url("https://[not-ipv6]/invitations"));
         assert!(!is_secure_invitation_url(
             "ftp://localhost/invitations"
         ));
