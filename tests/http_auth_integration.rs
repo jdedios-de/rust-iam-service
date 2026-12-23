@@ -1786,7 +1786,7 @@ async fn invitation_acceptance_waits_for_identity_status_change() {
         .expect("remove default membership for invitation test");
 
     let invitation_id = Uuid::new_v4();
-    let token_hash = vec![0x42; 32];
+    let token_hash = Uuid::new_v4().as_bytes().repeat(2);
     sqlx::query(
         r#"INSERT INTO invitations
            (id, organization_id, email, token_hash, created_by, expires_at)
