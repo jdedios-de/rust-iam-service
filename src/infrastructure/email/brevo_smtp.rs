@@ -143,3 +143,28 @@ fn expect_response<S: Read>(
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rejects_header_injection() {
+        assert!(validate_header("valid@example.test").is_ok());
+        assert!(validate_header("subject\\r\\nBcc: attacker@example.test").is_err());
+    }
+
+    #[test]
+    fn classifies_smtp_temporary_and_permanent_responses() {
+        let mut temporary = std::io::Cursor::new(b"421 temporary failure\\r\\n".to_vec());
+        assert!(matches!(
+            expect_response(&mut temporary, &[250]),
+            Err(EmailDeliveryError::Transient)
+        ));
+        let mut permanent = std::io::Cursor::new(b"550 mailbox rejected\\r\\n".to_vec());
+        assert!(matches!(
+            expect_response(&mut permanent, &[250]),
+            Err(EmailDeliveryError::Permanent)
+        ));
+    }
+}
