@@ -156,6 +156,124 @@ $;
 
 REVOKE ALL ON FUNCTION reactivate_membership_with_user_role(UUID, UUID, UUID) FROM PUBLIC;
 
+
+-- Invitation acceptance creates/reactivates a membership and grants USER only.
+-- It verifies the invitation token hash and mailbox identity inside the same
+-- transaction before changing membership or invitation state.
+CREATE OR REPLACE FUNCTION accept_invitation_membership(
+    p_identity_id UUID,
+    p_expected_auth_version BIGINT,
+    p_invitation_id UUID,
+    p_token_hash BYTEA,
+    p_normalized_email TEXT
+)
+RETURNS UUID
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $
+DECLARE
+    v_identity_email TEXT;
+    v_identity_status TEXT;
+    v_auth_version BIGINT;
+    v_organization_id UUID;
+    v_invitation_email TEXT;
+    v_invitation_status TEXT;
+    v_expires_at TIMESTAMPTZ;
+    v_membership_status TEXT;
+    v_user_role_id UUID;
+    v_rows INTEGER;
+BEGIN
+    SELECT email, status, auth_version
+      INTO v_identity_email, v_identity_status, v_auth_version
+      FROM identities
+     WHERE id = p_identity_id
+     FOR SHARE;
+
+    IF NOT FOUND
+       OR v_identity_status <> 'active'
+       OR v_auth_version <> p_expected_auth_version
+       OR LOWER(BTRIM(v_identity_email)) <> p_normalized_email THEN
+        RAISE EXCEPTION 'invitation recipient identity is invalid';
+    END IF;
+
+    SELECT organization_id, email, status, expires_at
+      INTO v_organization_id, v_invitation_email, v_invitation_status, v_expires_at
+      FROM invitations
+     WHERE id = p_invitation_id AND token_hash = p_token_hash
+     FOR UPDATE;
+
+    IF NOT FOUND
+       OR v_invitation_status <> 'pending'
+       OR v_expires_at <= NOW()
+       OR LOWER(BTRIM(v_invitation_email)) <> p_normalized_email THEN
+        RAISE EXCEPTION 'invitation is invalid or expired';
+    END IF;
+
+    IF NOT EXISTS (
+        SELECT 1 FROM organizations
+        WHERE id = v_organization_id AND status = 'active'
+    ) THEN
+        RAISE EXCEPTION 'invitation organization is inactive';
+    END IF;
+
+    SELECT status INTO v_membership_status
+      FROM identity_organizations
+     WHERE identity_id = p_identity_id
+       AND organization_id = v_organization_id
+     FOR UPDATE;
+
+    IF v_membership_status = 'active' THEN
+        RAISE EXCEPTION 'identity already has an active membership';
+    END IF;
+
+    IF v_membership_status IS NULL THEN
+        INSERT INTO identity_organizations (identity_id, organization_id, status)
+        VALUES (p_identity_id, v_organization_id, 'active');
+    ELSE
+        UPDATE identity_organizations
+           SET status = 'active',
+               updated_at = NOW(),
+               suspended_at = NULL,
+               deactivated_at = NULL
+         WHERE identity_id = p_identity_id
+           AND organization_id = v_organization_id;
+
+        UPDATE identity_roles
+           SET revoked_at = NOW(), revoked_by = p_identity_id
+         WHERE identity_id = p_identity_id
+           AND organization_id = v_organization_id
+           AND revoked_at IS NULL;
+    END IF;
+
+    SELECT id INTO v_user_role_id FROM roles WHERE code = 'USER';
+    IF v_user_role_id IS NULL THEN
+        RAISE EXCEPTION 'default USER role is unavailable';
+    END IF;
+
+    INSERT INTO identity_roles (identity_id, organization_id, role_id)
+    VALUES (p_identity_id, v_organization_id, v_user_role_id);
+    GET DIAGNOSTICS v_rows = ROW_COUNT;
+    IF v_rows <> 1 THEN
+        RAISE EXCEPTION 'default USER role assignment failed';
+    END IF;
+
+    UPDATE invitations
+       SET status = 'accepted',
+           accepted_by = p_identity_id,
+           accepted_at = NOW()
+     WHERE id = p_invitation_id AND status = 'pending';
+    GET DIAGNOSTICS v_rows = ROW_COUNT;
+    IF v_rows <> 1 THEN
+        RAISE EXCEPTION 'invitation could not be accepted';
+    END IF;
+
+    RETURN v_organization_id;
+END;
+$;
+
+REVOKE ALL ON FUNCTION accept_invitation_membership(UUID, BIGINT, UUID, BYTEA, TEXT) FROM PUBLIC;
+
 -- The API runtime role receives only the table operations required by HTTP
 -- routes and the outbox worker. Migration ownership and break-glass operations
 -- remain separate. This migration is a no-op in test/development databases
@@ -178,6 +296,7 @@ BEGIN
         EXECUTE 'GRANT EXECUTE ON FUNCTION append_security_audit_event(TEXT, UUID, UUID, TEXT, INET, JSONB) TO iam_runtime';
         EXECUTE 'GRANT EXECUTE ON FUNCTION create_default_membership_and_user_role(UUID) TO iam_runtime';
         EXECUTE 'GRANT EXECUTE ON FUNCTION reactivate_membership_with_user_role(UUID, UUID, UUID) TO iam_runtime';
+        EXECUTE 'GRANT EXECUTE ON FUNCTION accept_invitation_membership(UUID, BIGINT, UUID, BYTEA, TEXT) TO iam_runtime';
 
         -- Platform-admin bootstrap state is owned by the separate operator path.
         EXECUTE 'REVOKE ALL ON platform_admin_bootstrap_state FROM iam_runtime';
