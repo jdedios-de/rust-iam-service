@@ -59,7 +59,6 @@ pub type MembershipAdministrationUseCase =
 pub type InvitationManagementUseCase = ManageInvitation<
     PostgresInvitationRepository,
     SecureInvitationTokenGenerator,
-    dyn AuthRateLimiter,
     InvitationPayloadCipher,
 >;
 
