@@ -1,31 +1,29 @@
 use async_trait::async_trait;
 use std::sync::{Arc, Mutex};
-use uuid::Uuid;
 
 use crate::application::ports::{
     password_credential_repository::{
         PasswordCredentialRepository, PasswordCredentialRepositoryError,
     },
     password_hasher::{PasswordHasher, PasswordHasherError},
-    refresh_token_repository::{RefreshTokenRepository, RefreshTokenRepositoryError},
 };
 use crate::application::use_cases::change_password::{
     ChangePassword, ChangePasswordCommand, ChangePasswordError,
 };
 use crate::domain::{
-    entities::{password_credential::PasswordCredential, refresh_token::RefreshToken},
+    entities::password_credential::PasswordCredential,
     value_objects::identity_id::IdentityId,
 };
 
 type CredentialState = Arc<Mutex<Option<PasswordCredential>>>;
-
 type RevokedIdentities = Arc<Mutex<Vec<IdentityId>>>;
-
-type ChangePasswordTestUseCase =
-    ChangePassword<FakeCredentialRepository, FakeHasher, FakeRefreshTokenRepository>;
+type FailAtomicUpdate = Arc<Mutex<bool>>;
+type ChangePasswordTestUseCase = ChangePassword<FakeCredentialRepository, FakeHasher>;
 
 struct FakeCredentialRepository {
     credential: CredentialState,
+    revoked_identities: RevokedIdentities,
+    fail_atomic_update: FailAtomicUpdate,
 }
 
 #[async_trait]
@@ -51,6 +49,21 @@ impl PasswordCredentialRepository for FakeCredentialRepository {
         *self.credential.lock().unwrap() = Some(credential.clone());
         Ok(())
     }
+
+    async fn update_and_revoke_refresh_tokens(
+        &self,
+        credential: &PasswordCredential,
+    ) -> Result<(), PasswordCredentialRepositoryError> {
+        if *self.fail_atomic_update.lock().unwrap() {
+            return Err(PasswordCredentialRepositoryError::Persistence);
+        }
+        *self.credential.lock().unwrap() = Some(credential.clone());
+        self.revoked_identities
+            .lock()
+            .unwrap()
+            .push(credential.identity_id());
+        Ok(())
+    }
 }
 
 struct FakeHasher;
@@ -70,77 +83,40 @@ impl PasswordHasher for FakeHasher {
     }
 }
 
-struct FakeRefreshTokenRepository {
-    revoked_identities: RevokedIdentities,
-}
-
-#[async_trait]
-impl RefreshTokenRepository for FakeRefreshTokenRepository {
-    async fn save(&self, _token: &RefreshToken) -> Result<(), RefreshTokenRepositoryError> {
-        Ok(())
-    }
-
-    async fn rotate(
-        &self,
-        _old_token_hash: &[u8],
-        _new_token: &RefreshToken,
-    ) -> Result<RefreshToken, RefreshTokenRepositoryError> {
-        Err(RefreshTokenRepositoryError::Unexpected)
-    }
-
-    async fn find_by_hash(
-        &self,
-        _token_hash: &[u8],
-    ) -> Result<Option<RefreshToken>, RefreshTokenRepositoryError> {
-        Ok(None)
-    }
-
-    async fn revoke(&self, _token_id: &Uuid) -> Result<(), RefreshTokenRepositoryError> {
-        Ok(())
-    }
-
-    async fn revoke_family(&self, _family_id: &Uuid) -> Result<(), RefreshTokenRepositoryError> {
-        Ok(())
-    }
-
-    async fn revoke_all_for_identity(
-        &self,
-        identity_id: &IdentityId,
-    ) -> Result<(), RefreshTokenRepositoryError> {
-        self.revoked_identities.lock().unwrap().push(*identity_id);
-        Ok(())
-    }
-}
-
 fn create_use_case(
     identity_id: IdentityId,
 ) -> (
     ChangePasswordTestUseCase,
     CredentialState,
     RevokedIdentities,
+    FailAtomicUpdate,
 ) {
     let credential = PasswordCredential::new(identity_id, "old-hash".to_string()).unwrap();
-
     let credential_state = Arc::new(Mutex::new(Some(credential)));
     let revoked_identities = Arc::new(Mutex::new(Vec::new()));
+    let fail_atomic_update = Arc::new(Mutex::new(false));
 
     let use_case = ChangePassword::new(
         FakeCredentialRepository {
             credential: credential_state.clone(),
+            revoked_identities: revoked_identities.clone(),
+            fail_atomic_update: fail_atomic_update.clone(),
         },
         FakeHasher,
-        FakeRefreshTokenRepository {
-            revoked_identities: revoked_identities.clone(),
-        },
     );
 
-    (use_case, credential_state, revoked_identities)
+    (
+        use_case,
+        credential_state,
+        revoked_identities,
+        fail_atomic_update,
+    )
 }
 
 #[tokio::test]
 async fn change_password_rejects_short_new_password() {
     let identity_id = IdentityId::generate();
-    let (use_case, _, _) = create_use_case(identity_id);
+    let (use_case, _, _, _) = create_use_case(identity_id);
 
     let result = use_case
         .execute(ChangePasswordCommand {
@@ -156,7 +132,7 @@ async fn change_password_rejects_short_new_password() {
 #[tokio::test]
 async fn change_password_rejects_incorrect_current_password() {
     let identity_id = IdentityId::generate();
-    let (use_case, _, revoked_identities) = create_use_case(identity_id);
+    let (use_case, _, revoked_identities, _) = create_use_case(identity_id);
 
     let result = use_case
         .execute(ChangePasswordCommand {
@@ -170,14 +146,13 @@ async fn change_password_rejects_incorrect_current_password() {
         result,
         Err(ChangePasswordError::InvalidCurrentPassword)
     ));
-
     assert!(revoked_identities.lock().unwrap().is_empty());
 }
 
 #[tokio::test]
 async fn change_password_updates_hash_and_revokes_refresh_tokens() {
     let identity_id = IdentityId::generate();
-    let (use_case, credential_state, revoked_identities) = create_use_case(identity_id);
+    let (use_case, credential_state, revoked_identities, _) = create_use_case(identity_id);
 
     let result = use_case
         .execute(ChangePasswordCommand {
@@ -188,17 +163,44 @@ async fn change_password_updates_hash_and_revokes_refresh_tokens() {
         .await;
 
     assert!(result.is_ok());
-
     let stored_credential = credential_state.lock().unwrap();
-    let stored_credential = stored_credential.as_ref().unwrap();
-
     assert_eq!(
-        stored_credential.password_hash(),
+        stored_credential.as_ref().unwrap().password_hash(),
         "hashed:new-secure-password"
     );
-
     assert_eq!(
         revoked_identities.lock().unwrap().as_slice(),
         &[identity_id]
     );
+}
+
+#[tokio::test]
+async fn failed_atomic_password_change_keeps_old_password_and_sessions() {
+    let identity_id = IdentityId::generate();
+    let (use_case, credential_state, revoked_identities, fail_atomic_update) =
+        create_use_case(identity_id);
+    *fail_atomic_update.lock().unwrap() = true;
+
+    let result = use_case
+        .execute(ChangePasswordCommand {
+            identity_id: identity_id.as_uuid(),
+            current_password: "correct-current-password".to_string(),
+            new_password: "new-secure-password".to_string(),
+        })
+        .await;
+
+    assert!(matches!(
+        result,
+        Err(ChangePasswordError::ServiceUnavailable)
+    ));
+    assert_eq!(
+        credential_state
+            .lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .password_hash(),
+        "old-hash"
+    );
+    assert!(revoked_identities.lock().unwrap().is_empty());
 }
