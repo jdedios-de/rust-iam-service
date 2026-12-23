@@ -16,6 +16,10 @@ assert_true() {
     printf 'PASS: %s\n' "$label"
 }
 
+assert_true "runtime is not a PostgreSQL superuser or role/database administrator" "$IAM_RUNTIME_DATABASE_URL" \
+    "SELECT NOT rolsuper AND NOT rolcreatedb AND NOT rolcreaterole AND NOT rolreplication AND NOT rolbypassrls FROM pg_roles WHERE rolname = current_user"
+assert_true "migration role is not a PostgreSQL superuser or role/database administrator" "$IAM_RUNTIME_DATABASE_URL" \
+    "SELECT NOT rolsuper AND NOT rolcreatedb AND NOT rolcreaterole AND NOT rolreplication AND NOT rolbypassrls FROM pg_roles WHERE rolname = 'iam_migrator'"
 assert_true "runtime can read identities" "$IAM_RUNTIME_DATABASE_URL" \
     "SELECT has_table_privilege(current_user, 'identities', 'SELECT')"
 assert_true "runtime cannot create objects in the trusted public schema" "$IAM_RUNTIME_DATABASE_URL" \
@@ -45,6 +49,8 @@ assert_true "runtime cannot read invitation token hashes" "$IAM_RUNTIME_DATABASE
 assert_true "runtime cannot read or rewrite audit rows directly" "$IAM_RUNTIME_DATABASE_URL" \
     "SELECT NOT has_table_privilege(current_user, 'security_audit_log', 'SELECT') AND NOT has_table_privilege(current_user, 'security_audit_log', 'INSERT')"
 
+assert_true "operator is not a PostgreSQL superuser or role/database administrator" "$IAM_OPERATOR_DATABASE_URL" \
+    "SELECT NOT rolsuper AND NOT rolcreatedb AND NOT rolcreaterole AND NOT rolreplication AND NOT rolbypassrls FROM pg_roles WHERE rolname = current_user"
 assert_true "operator can inspect identity identifiers" "$IAM_OPERATOR_DATABASE_URL" \
     "SELECT has_column_privilege(current_user, 'identities', 'id', 'SELECT')"
 assert_true "operator cannot create objects in the trusted public schema" "$IAM_OPERATOR_DATABASE_URL" \
