@@ -1,4 +1,9 @@
-use std::{\n    io::{Read, Write},\n    net::TcpStream,\n    sync::Arc,\n    time::Duration,\n};
+use std::{
+    io::{Read, Write},
+    net::TcpStream,
+    sync::Arc,
+    time::Duration,
+};
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use rustls::{ClientConfig, ClientConnection, RootCertStore, StreamOwned};
@@ -107,7 +112,8 @@ impl BrevoSmtpEmailDelivery {
             "From: <{}>\r\nTo: <{}>\r\nSubject: {}\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: 8bit\r\n\r\n{}\r\n.\r\n",
             self.sender, message.recipient, message.subject, escaped_body
         );
-        stream\n            .write_all(payload.as_bytes())\n            .map_err(|_| EmailDeliveryError::Transient)?;
+        stream
+            .write_all(payload.as_bytes())\n            .map_err(|_| EmailDeliveryError::Transient)?;
         stream.flush().map_err(|_| EmailDeliveryError::Transient)?;
         expect_response(&mut stream, &[250])?;
         let _ = command(&mut stream, "QUIT\r\n", &[221]);
@@ -134,7 +140,8 @@ fn command<S: Read + Write>(
     value: &str,
     accepted: &[u16],
 ) -> Result<(), EmailDeliveryError> {
-    stream\n        .write_all(value.as_bytes())\n        .map_err(|_| EmailDeliveryError::Transient)?;
+    stream
+        .write_all(value.as_bytes())\n        .map_err(|_| EmailDeliveryError::Transient)?;
     stream.flush().map_err(|_| EmailDeliveryError::Transient)?;
     expect_response(stream, accepted)
 }
@@ -144,11 +151,13 @@ fn expect_response<S: Read>(stream: &mut S, accepted: &[u16]) -> Result<(), Emai
     let mut line = Vec::new();
     loop {
         let mut byte = [0u8; 1];
-        stream\n            .read_exact(&mut byte)\n            .map_err(|_| EmailDeliveryError::Transient)?;
+        stream
+            .read_exact(&mut byte)\n            .map_err(|_| EmailDeliveryError::Transient)?;
         line.push(byte[0]);
         if byte[0] == b'\n' {
             response.extend_from_slice(&line);
-            let code = line\n                .get(0..3)
+            let code = line
+                .get(0..3)
                 .and_then(|digits| std::str::from_utf8(digits).ok())
                 .and_then(|digits| digits.parse::<u16>().ok())
                 .ok_or(EmailDeliveryError::Transient)?;
