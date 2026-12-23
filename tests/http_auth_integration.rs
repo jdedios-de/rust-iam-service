@@ -1698,6 +1698,7 @@ async fn password_change_rolls_back_when_refresh_token_revocation_fails() {
             identity_id: authenticated_identity_id,
             current_password: password.to_owned(),
             new_password: "DifferentStrongPassword456!".to_owned(),
+            expected_auth_version: 1,
         })
         .await;
 
