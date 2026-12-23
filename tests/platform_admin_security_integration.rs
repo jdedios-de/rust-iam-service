@@ -47,10 +47,10 @@ async fn platform_admin_break_glass_boundaries_are_enforced() {
         .await
         .expect("Could not run migrations");
 
-    let first_admin = register_identity(&pool, "platform-first");
-    let second_admin = register_identity(&pool, "platform-second");
-    let tenant_admin = register_identity(&pool, "tenant-admin");
-    let inactive_identity = register_identity(&pool, "inactive-target");
+    let first_admin = register_identity(&pool, "platform-first").await;
+    let second_admin = register_identity(&pool, "platform-second").await;
+    let tenant_admin = register_identity(&pool, "tenant-admin").await;
+    let inactive_identity = register_identity(&pool, "inactive-target").await;
 
     let operations =
         PlatformAdministration::new(PostgresPlatformAdministrationRepository::new(pool.clone()));
