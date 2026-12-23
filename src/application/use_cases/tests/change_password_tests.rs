@@ -53,6 +53,7 @@ impl PasswordCredentialRepository for FakeCredentialRepository {
     async fn update_and_revoke_refresh_tokens(
         &self,
         credential: &PasswordCredential,
+        _expected_auth_version: i64,
     ) -> Result<(), PasswordCredentialRepositoryError> {
         if *self.fail_atomic_update.lock().unwrap() {
             return Err(PasswordCredentialRepositoryError::Persistence);
