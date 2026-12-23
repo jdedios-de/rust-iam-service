@@ -72,7 +72,7 @@ jobs:
           CREATE EXTENSION IF NOT EXISTS pgcrypto;
           CREATE TABLE public.legacy_ownership_probe (id UUID PRIMARY KEY);
           CREATE FUNCTION public.legacy_ownership_probe_fn()
-          RETURNS INTEGER LANGUAGE SQL AS $ SELECT 1 $;
+          RETURNS INTEGER LANGUAGE SQL AS 'SELECT 1';
           SQL
 
       - name: Provision restricted database roles
