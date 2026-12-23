@@ -199,11 +199,9 @@ where
 
         let access_token_span =
             info_span!("access_token.generate", outcome = tracing::field::Empty);
-        let access_token_result = async {
-            self.token_issuer.issue(identity_id, user_id)
-        }
-        .instrument(access_token_span.clone())
-        .await;
+        let access_token_result = async { self.token_issuer.issue(identity_id, user_id) }
+            .instrument(access_token_span.clone())
+            .await;
         access_token_span.record(
             "outcome",
             if access_token_result.is_ok() {
@@ -216,11 +214,9 @@ where
 
         let refresh_token_generate_span =
             info_span!("refresh_token.generate", outcome = tracing::field::Empty);
-        let refresh_token_result = async {
-            self.refresh_token_generator.generate()
-        }
-        .instrument(refresh_token_generate_span.clone())
-        .await;
+        let refresh_token_result = async { self.refresh_token_generator.generate() }
+            .instrument(refresh_token_generate_span.clone())
+            .await;
         refresh_token_generate_span.record(
             "outcome",
             if refresh_token_result.is_ok() {
