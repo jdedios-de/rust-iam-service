@@ -919,7 +919,13 @@ The application requires the following environment variables:
 | `JWT_EXPIRATION_MINUTES` | Access-token lifetime in minutes |
 | `REDIS_URL` | Redis connection string |
 | `TRUSTED_PROXY_CIDRS` | Comma-separated trusted proxy CIDRs |
-| `POSTGRES_PASSWORD` | PostgreSQL password used by Docker Compose |\n| `INVITATION_PAYLOAD_ENCRYPTION_KEY` | Optional 32-byte AES-256 key (64 hex characters) for encrypted outbox payloads |\n| `INVITATION_URL_BASE` | HTTPS base URL for invitation acceptance links |\n| `BREVO_SMTP_HOST`, `BREVO_SMTP_PORT` | Brevo SMTP host and implicit-TLS port 465 |\n| `BREVO_SMTP_USERNAME`, `BREVO_SMTP_PASSWORD` | Brevo SMTP credentials |\n| `BREVO_SENDER_EMAIL` | Verified sender address |\n| `EMAIL_OUTBOX_MAX_ATTEMPTS` | Retry attempt limit (default 8) |
+| `POSTGRES_PASSWORD` | PostgreSQL password used by Docker Compose |
+| `INVITATION_PAYLOAD_ENCRYPTION_KEY` | Optional 32-byte AES-256 key (64 hex characters) for encrypted outbox payloads |
+| `INVITATION_URL_BASE` | HTTPS base URL for invitation acceptance links |
+| `BREVO_SMTP_HOST`, `BREVO_SMTP_PORT` | Brevo SMTP host and implicit-TLS port 465 |
+| `BREVO_SMTP_USERNAME`, `BREVO_SMTP_PASSWORD` | Brevo SMTP credentials |
+| `BREVO_SENDER_EMAIL` | Verified sender address |
+| `EMAIL_OUTBOX_MAX_ATTEMPTS` | Retry attempt limit (default 8) |
 
 `TRUSTED_PROXY_CIDRS` is optional in the application configuration. If omitted, forwarded proxy headers are not trusted.
 
