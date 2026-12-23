@@ -194,7 +194,9 @@ mod tests {
         assert!(!is_secure_invitation_url("https:///invitations"));
         assert!(!is_secure_invitation_url("https://:443/invitations"));
         assert!(!is_secure_invitation_url("https://bad host/invitations"));
-        assert!(!is_secure_invitation_url("https://example.com:invalid/invitations"));
+        assert!(!is_secure_invitation_url(
+            "https://example.com:invalid/invitations"
+        ));
         assert!(!is_secure_invitation_url("https://[not-ipv6]/invitations"));
         assert!(!is_secure_invitation_url("ftp://localhost/invitations"));
     }
