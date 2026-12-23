@@ -291,11 +291,11 @@ LANGUAGE SQL
 SECURITY DEFINER
 SET search_path = public, pg_temp
 AS $task10$
-    SELECT id, organization_id, status, invitations.expires_at
-      FROM invitations
-     WHERE token_hash = p_token_hash
-       AND LOWER(BTRIM(email)) = p_normalized_email
-     FOR UPDATE
+    SELECT i.id, i.organization_id, i.status, i.expires_at
+      FROM public.invitations AS i
+     WHERE i.token_hash = p_token_hash
+       AND LOWER(BTRIM(i.email)) = p_normalized_email
+     FOR UPDATE OF i
 $task10$;
 
 REVOKE ALL ON FUNCTION find_invitation_by_token(BYTEA, TEXT) FROM PUBLIC;
