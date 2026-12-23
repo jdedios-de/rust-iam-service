@@ -85,6 +85,7 @@ jobs:
           CREATE ROLE iam_runtime LOGIN SUPERUSER CREATEDB CREATEROLE REPLICATION BYPASSRLS INHERIT PASSWORD 'iam_runtime_password';
           CREATE ROLE iam_operator LOGIN SUPERUSER CREATEDB CREATEROLE REPLICATION BYPASSRLS INHERIT PASSWORD 'iam_operator_password';
           GRANT iam_role_privilege_fixture TO iam_migrator, iam_runtime, iam_operator;
+          GRANT iam_runtime TO iam_role_privilege_fixture;
           SQL
 
       - name: Provision restricted database roles
