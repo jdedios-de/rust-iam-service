@@ -24,7 +24,9 @@ impl BrevoSmtpEmailDelivery {
         password: String,
         sender: String,
     ) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
-        validate_header(&sender)?;
+        if !validate_header(&sender) {
+            return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "invalid sender address").into());
+        }
         let roots = RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
         let tls_config = ClientConfig::builder()
             .with_root_certificates(roots)
@@ -40,8 +42,12 @@ impl BrevoSmtpEmailDelivery {
     }
 
     fn send_blocking(&self, message: EmailMessage) -> Result<(), EmailDeliveryError> {
-        validate_header(&message.recipient).map_err(|_| EmailDeliveryError::Permanent)?;
-        validate_header(&message.subject).map_err(|_| EmailDeliveryError::Permanent)?;
+        if !validate_header(&message.recipient) {
+            return Err(EmailDeliveryError::Permanent);
+        }
+        if !validate_header(&message.subject) {
+            return Err(EmailDeliveryError::Permanent);
+        }
         if !message.recipient.contains('@') || !self.sender.contains('@') {
             return Err(EmailDeliveryError::Permanent);
         }
@@ -91,12 +97,8 @@ impl EmailDelivery for BrevoSmtpEmailDelivery {
     }
 }
 
-fn validate_header(value: &str) -> Result<(), ()> {
-    if value.is_empty() || value.contains('\r') || value.contains('\n') {
-        Err(())
-    } else {
-        Ok(())
-    }
+fn validate_header(value: &str) -> bool {
+    !value.is_empty() && !value.contains('\r') && !value.contains('\n')
 }
 
 fn command<S: Read + Write>(
@@ -150,8 +152,8 @@ mod tests {
 
     #[test]
     fn rejects_header_injection() {
-        assert!(validate_header("valid@example.test").is_ok());
-        assert!(validate_header("subject\\r\\nBcc: attacker@example.test").is_err());
+        assert!(validate_header("valid@example.test"));
+        assert!(!validate_header("subject\\r\\nBcc: attacker@example.test"));
     }
 
     #[test]
