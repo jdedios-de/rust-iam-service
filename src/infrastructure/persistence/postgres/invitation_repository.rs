@@ -141,7 +141,11 @@ impl InvitationRepository for PostgresInvitationRepository {
         invitation_id: uuid::Uuid,
         request_id: Option<String>,
     ) -> Result<(), InvitationRepositoryError> {
-        let mut tx = self.pool.begin().await.map_err(|_| InvitationRepositoryError::Persistence)?;
+        let mut tx = self
+            .pool
+            .begin()
+            .await
+            .map_err(|_| InvitationRepositoryError::Persistence)?;
         authorize_invitation_admin(
             &mut tx,
             actor_id.as_uuid(),
@@ -188,7 +192,11 @@ impl InvitationRepository for PostgresInvitationRepository {
         if token_hash.len() != 32 {
             return Err(InvitationRepositoryError::NotFoundOrInvalid);
         }
-        let mut tx = self.pool.begin().await.map_err(|_| InvitationRepositoryError::Persistence)?;
+        let mut tx = self
+            .pool
+            .begin()
+            .await
+            .map_err(|_| InvitationRepositoryError::Persistence)?;
         let row: Option<(uuid::Uuid, uuid::Uuid, String)> = sqlx::query_as(
             r#"SELECT inv.id, inv.organization_id, inv.status
                FROM invitations inv
