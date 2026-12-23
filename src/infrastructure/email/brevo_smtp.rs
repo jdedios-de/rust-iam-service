@@ -113,7 +113,8 @@ impl BrevoSmtpEmailDelivery {
             self.sender, message.recipient, message.subject, escaped_body
         );
         stream
-            .write_all(payload.as_bytes())\n            .map_err(|_| EmailDeliveryError::Transient)?;
+            .write_all(payload.as_bytes())
+            .map_err(|_| EmailDeliveryError::Transient)?;
         stream.flush().map_err(|_| EmailDeliveryError::Transient)?;
         expect_response(&mut stream, &[250])?;
         let _ = command(&mut stream, "QUIT\r\n", &[221]);
@@ -141,7 +142,8 @@ fn command<S: Read + Write>(
     accepted: &[u16],
 ) -> Result<(), EmailDeliveryError> {
     stream
-        .write_all(value.as_bytes())\n        .map_err(|_| EmailDeliveryError::Transient)?;
+        .write_all(value.as_bytes())
+        .map_err(|_| EmailDeliveryError::Transient)?;
     stream.flush().map_err(|_| EmailDeliveryError::Transient)?;
     expect_response(stream, accepted)
 }
@@ -152,7 +154,8 @@ fn expect_response<S: Read>(stream: &mut S, accepted: &[u16]) -> Result<(), Emai
     loop {
         let mut byte = [0u8; 1];
         stream
-            .read_exact(&mut byte)\n            .map_err(|_| EmailDeliveryError::Transient)?;
+            .read_exact(&mut byte)
+            .map_err(|_| EmailDeliveryError::Transient)?;
         line.push(byte[0]);
         if byte[0] == b'\n' {
             response.extend_from_slice(&line);
