@@ -11,8 +11,7 @@ use crate::application::use_cases::change_password::{
     ChangePassword, ChangePasswordCommand, ChangePasswordError,
 };
 use crate::domain::{
-    entities::password_credential::PasswordCredential,
-    value_objects::identity_id::IdentityId,
+    entities::password_credential::PasswordCredential, value_objects::identity_id::IdentityId,
 };
 
 type CredentialState = Arc<Mutex<Option<PasswordCredential>>>;
