@@ -163,6 +163,16 @@ impl PasswordCredentialRepository for PostgresPasswordCredentialRepository {
             .await
             .map_err(|_| PasswordCredentialRepositoryError::Persistence)?;
 
+        let identity_exists: Option<uuid::Uuid> =
+            sqlx::query_scalar("SELECT id FROM identities WHERE id = $1 FOR UPDATE")
+                .bind(credential.identity_id().as_uuid())
+                .fetch_optional(&mut *tx)
+                .await
+                .map_err(|_| PasswordCredentialRepositoryError::Persistence)?;
+        if identity_exists.is_none() {
+            return Err(PasswordCredentialRepositoryError::NotFound);
+        }
+
         let updated = sqlx::query(
             r#"
             UPDATE password_credentials
