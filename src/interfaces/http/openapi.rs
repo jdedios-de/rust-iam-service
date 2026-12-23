@@ -15,6 +15,11 @@ use crate::interfaces::http::routes::{
         __path_verify_token, ApiError,
     },
     identity::{__path_get_self_identity, SelfIdentityError, SelfIdentityResponse},
+    invitations::{
+        __path_accept_invitation, __path_create_invitation, __path_revoke_invitation,
+        AcceptInvitationRequest, CreateInvitationRequest, InvitationAcceptedResponse,
+        InvitationApiError, InvitationCreatedResponse,
+    },
     roles::{__path_list_tenant_roles, RoleListError, RoleListResponse, RoleSummary},
 };
 
@@ -30,7 +35,10 @@ use crate::interfaces::http::routes::{
         update_identity_status,
         update_membership_status,
         get_self_identity,
-        list_tenant_roles
+        list_tenant_roles,
+        create_invitation,
+        revoke_invitation,
+        accept_invitation
     ),
     components(
         schemas(
@@ -50,13 +58,19 @@ use crate::interfaces::http::routes::{
             SelfIdentityResponse,
             RoleListError,
             RoleListResponse,
-            RoleSummary
+            RoleSummary,
+            AcceptInvitationRequest,
+            CreateInvitationRequest,
+            InvitationAcceptedResponse,
+            InvitationApiError,
+            InvitationCreatedResponse
         )
     ),
     tags(
         (name = "Authentication", description = "IAM authentication and token management"),
         (name = "Tenant administration", description = "Permission-protected tenant identity and membership administration"),
-        (name = "Identity", description = "Authenticated identity self-service")
+        (name = "Identity", description = "Authenticated identity self-service"),
+        (name = "Invitations", description = "Authenticated invitation acceptance")
     ),
     modifiers(&SecurityAddon)
 )]
