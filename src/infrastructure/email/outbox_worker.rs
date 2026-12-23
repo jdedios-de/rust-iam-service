@@ -1,7 +1,7 @@
 use std::time::{Duration, Instant};
 
 use sqlx::PgPool;
-use tokio::time::{sleep, timeout};
+use tokio::time::sleep;
 use tracing::{error, warn};
 
 use crate::application::ports::{
@@ -11,7 +11,6 @@ use crate::application::ports::{
 
 const LOCK_SECONDS: i64 = 180;
 const LEASE_RENEW_SECONDS: u64 = 30;
-const DELIVERY_TIMEOUT_SECONDS: u64 = 100;
 const MAX_BACKOFF_SECONDS: i64 = 3600;
 
 pub struct EmailOutboxWorker<D, C> {
@@ -218,12 +217,7 @@ where
         let heartbeat = self.start_lease_heartbeat(claimed.id, claimed.claim_token);
         // SMTP connect and individual socket operations have shorter deadlines;
         // this outer deadline bounds the complete delivery attempt.
-        let delivery_result = timeout(
-            Duration::from_secs(DELIVERY_TIMEOUT_SECONDS),
-            self.delivery.send(message),
-        )
-        .await
-        .unwrap_or(Err(EmailDeliveryError::Transient));
+        let delivery_result = self.delivery.send(message).await;
         heartbeat.abort();
 
         match delivery_result {
