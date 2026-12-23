@@ -139,7 +139,11 @@ where
         }
 
         let generate_span = info_span!("refresh_token.generate", outcome = tracing::field::Empty);
-        let generate_result = generate_span.in_scope(|| self.refresh_token_generator.generate());
+        // Instrument the future that performs generation so the span is entered
+        // while the operation runs, consistently with the async repository calls.
+        let generate_result = async { self.refresh_token_generator.generate() }
+            .instrument(generate_span.clone())
+            .await;
         generate_span.record(
             "outcome",
             if generate_result.is_ok() {
