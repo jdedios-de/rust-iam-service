@@ -5,10 +5,15 @@ use crate::interfaces::http::dto::requests::{
     ChangePasswordRequest, LoginRequest, LoginResponse, RefreshTokenRequest, RefreshTokenResponse,
     RegisterRequest, RegisterResponse, VerifyTokenResponse,
 };
-
-use crate::interfaces::http::routes::auth::{
-    __path_change_password, __path_login, __path_logout, __path_refresh, __path_register,
-    __path_verify_token, ApiError,
+use crate::interfaces::http::routes::{
+    administration::{
+        __path_update_identity_status, __path_update_membership_status, AdministrationError,
+        IdentityStatusUpdateRequest, MembershipStatusUpdateRequest,
+    },
+    auth::{
+        __path_change_password, __path_login, __path_logout, __path_refresh, __path_register,
+        __path_verify_token, ApiError,
+    },
 };
 
 #[derive(OpenApi)]
@@ -19,7 +24,9 @@ use crate::interfaces::http::routes::auth::{
         verify_token,
         refresh,
         logout,
-        change_password
+        change_password,
+        update_identity_status,
+        update_membership_status
     ),
     components(
         schemas(
@@ -31,11 +38,15 @@ use crate::interfaces::http::routes::auth::{
             RefreshTokenRequest,
             RefreshTokenResponse,
             ChangePasswordRequest,
-            ApiError
+            ApiError,
+            AdministrationError,
+            IdentityStatusUpdateRequest,
+            MembershipStatusUpdateRequest
         )
     ),
     tags(
-        (name = "Authentication", description = "IAM authentication and token management")
+        (name = "Authentication", description = "IAM authentication and token management"),
+        (name = "Tenant administration", description = "Permission-protected tenant identity and membership administration")
     ),
     modifiers(&SecurityAddon)
 )]
