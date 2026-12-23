@@ -39,7 +39,7 @@ Login, registration, and password-change controls still use the existing five-pe
 
 ### MEDIUM — Outbox delivery remains at-least-once
 
-A claimed outbox row receives a three-minute lease and a unique claim token. The worker renews the lease every 30 seconds while SMTP delivery is active. SMTP DNS lookup and TCP connection each have five-second deadlines; individual socket reads and writes have three-second deadlines. Every completion/retry/failure update is fenced by the claim token.
+A claimed outbox row receives a three-minute lease and a unique claim token. The worker renews the lease every 30 seconds while SMTP delivery is active. SMTP DNS lookup and TCP connection each have five-second deadlines; individual socket reads and writes have three-second deadlines; a socket watchdog caps the complete SMTP session at 60 seconds, including slow-trickle responses. Every completion/retry/failure update is fenced by the claim token.
 
 **Residual impact:** a provider may accept a message before the process loses its database connection and fails to mark the row sent; a retry can still duplicate delivery. A revocation can also commit immediately after the final pre-send check. Both are unavoidable windows around an external SMTP side effect without provider idempotency or a transactional delivery protocol. Acceptance always checks invitation state, so a revoked invitation cannot be used.
 
