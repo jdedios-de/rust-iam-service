@@ -68,7 +68,13 @@ services:
     volumes:
       - ./nginx/conf.d:/etc/nginx/conf.d:ro
     depends_on:
-      migrate:
+      app:
+        condition: service_healthy
+    networks:
+      - proxy_network
+    restart: unless-stopped
+
+  migrate:
     build:
       context: .
       dockerfile: Dockerfile
@@ -89,12 +95,6 @@ services:
     networks:
       - database_network
     restart: "no"
-
-  app:
-        condition: service_healthy
-    networks:
-      - proxy_network
-    restart: unless-stopped
 
   app:
     build:
