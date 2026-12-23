@@ -243,7 +243,7 @@ where
             info_span!("refresh_token.save", outcome = tracing::field::Empty);
         let save_result = self
             .refresh_token_repository
-            .save(&refresh_token)
+            .save_if_identity_version(&refresh_token, identity.auth_version())
             .instrument(refresh_token_save_span.clone())
             .await;
         refresh_token_save_span.record(
