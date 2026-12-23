@@ -152,6 +152,7 @@ where
         identity_id: IdentityId,
         email: &str,
         raw_token: &str,
+        expected_auth_version: i64,
         client_ip: IpAddr,
         request_id: Option<String>,
     ) -> Result<OrganizationId, ManageInvitationError> {
@@ -169,7 +170,7 @@ where
         }
         let token_hash = self.token_generator.hash(raw_token);
         self.repository
-            .accept(identity_id, email.as_str(), token_hash, request_id)
+            .accept(identity_id, email.as_str(), token_hash, expected_auth_version, request_id)
             .await
             .map_err(map_repository_error)
     }
