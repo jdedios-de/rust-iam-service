@@ -63,13 +63,13 @@ where
                 WHERE (o.status = 'pending' AND o.next_attempt_at <= NOW())
                    OR (o.status = 'processing' AND o.locked_until <= NOW())
                 ORDER BY o.next_attempt_at, o.created_at
-                FOR UPDATE SKIP LOCKED
                 LIMIT 1
+                FOR UPDATE SKIP LOCKED
             )
             UPDATE email_outbox o
                SET status = 'processing',
                    attempt_count = o.attempt_count + 1,
-                   locked_until = NOW() + ($1 * INTERVAL '1 second'),
+                   locked_until = NOW() + make_interval(secs => $1::double precision),
                    updated_at = NOW()
               FROM candidate c
              WHERE o.id = c.id
@@ -135,7 +135,7 @@ where
                         r#"
                         UPDATE email_outbox
                            SET status = 'pending',
-                               next_attempt_at = NOW() + ($2 * INTERVAL '1 second'),
+                               next_attempt_at = NOW() + make_interval(secs => $2::double precision),
                                locked_until = NULL,
                                last_error_code = $3,
                                updated_at = NOW()
