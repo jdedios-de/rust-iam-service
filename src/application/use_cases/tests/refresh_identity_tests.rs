@@ -128,6 +128,14 @@ impl RefreshTokenRepository for FakeRefreshTokenRepository {
         Ok(())
     }
 
+    async fn save_if_identity_version(
+        &self,
+        token: &RefreshToken,
+        _expected_auth_version: i64,
+    ) -> Result<(), RefreshTokenRepositoryError> {
+        self.save(token).await
+    }
+
     async fn find_by_hash(
         &self,
         hash: &[u8],
