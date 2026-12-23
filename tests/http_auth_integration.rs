@@ -10,7 +10,10 @@ use uuid::Uuid;
 
 const TEST_REMOTE: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 8000);
 
-use rust_iam_service::application::ports::password_hasher::PasswordHasher;
+use rust_iam_service::application::ports::{
+    invitation_repository::{InvitationRepository, InvitationRepositoryError},
+    password_hasher::PasswordHasher,
+};
 
 use rust_iam_service::{
     application::use_cases::{
@@ -1719,4 +1722,135 @@ async fn password_change_rolls_back_when_refresh_token_revocation_fails() {
     .await
     .expect("refresh token state remains queryable");
     assert_eq!(active_refresh_tokens, 1);
+}
+
+
+#[tokio::test]
+async fn invitation_acceptance_waits_for_identity_status_change() {
+    let (state, database) = build_test_app_state().await;
+    let rate_limiter: Arc<dyn AuthRateLimiter> = Arc::new(AllowAllRateLimiter);
+    let client_ip_config = build_client_ip_config(&[]).expect("valid test client IP configuration");
+    let client = Client::tracked(build_rocket(
+        state,
+        rate_limiter,
+        client_ip_config,
+        database.clone(),
+    ))
+    .await
+    .expect("Could not create Rocket test client");
+
+    let email = format!("invitation-status-race-{}@example.com", Uuid::new_v4());
+    let registration = client
+        .post("/api/v1/auth/register")
+        .remote(TEST_REMOTE)
+        .header(ContentType::JSON)
+        .body(
+            json!({
+                "user_id": Uuid::new_v4(),
+                "email": email,
+                "password": "StrongPassword123!"
+            })
+            .to_string(),
+        )
+        .dispatch()
+        .await;
+    assert_eq!(registration.status(), Status::Ok);
+
+    let identity_id: Uuid =
+        sqlx::query_scalar("SELECT id FROM identities WHERE email = $1")
+            .bind(&email)
+            .fetch_one(&database)
+            .await
+            .expect("registered identity exists");
+    let organization_id: Uuid =
+        sqlx::query_scalar("SELECT id FROM organizations WHERE code = 'default'")
+            .fetch_one(&database)
+            .await
+            .expect("default organization");
+
+    sqlx::query("DELETE FROM identity_roles WHERE identity_id = $1")
+        .bind(identity_id)
+        .execute(&database)
+        .await
+        .expect("remove default role for invitation test");
+    sqlx::query("DELETE FROM identity_organizations WHERE identity_id = $1")
+        .bind(identity_id)
+        .execute(&database)
+        .await
+        .expect("remove default membership for invitation test");
+
+    let invitation_id = Uuid::new_v4();
+    let token_hash = vec![0x42; 32];
+    sqlx::query(
+        r#"INSERT INTO invitations
+           (id, organization_id, email, token_hash, created_by, expires_at)
+           VALUES ($1, $2, $3, $4, $5, NOW() + INTERVAL '7 days')"#,
+    )
+    .bind(invitation_id)
+    .bind(organization_id)
+    .bind(&email)
+    .bind(&token_hash)
+    .bind(identity_id)
+    .execute(&database)
+    .await
+    .expect("create pending invitation");
+
+    let mut status_change = database.begin().await.expect("begin status transaction");
+    let _: Uuid = sqlx::query_scalar("SELECT id FROM identities WHERE id = $1 FOR UPDATE")
+        .bind(identity_id)
+        .fetch_one(&mut *status_change)
+        .await
+        .expect("lock identity row");
+    sqlx::query("UPDATE identities SET status = 'disabled' WHERE id = $1")
+        .bind(identity_id)
+        .execute(&mut *status_change)
+        .await
+        .expect("disable identity inside transaction");
+
+    let pool = database.clone();
+    let acceptance_email = email.clone();
+    let acceptance = tokio::spawn(async move {
+        PostgresInvitationRepository::new(pool)
+            .accept(
+                rust_iam_service::domain::value_objects::identity_id::IdentityId::new(identity_id),
+                &acceptance_email,
+                token_hash,
+                None,
+            )
+            .await
+    });
+
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    assert!(
+        !acceptance.is_finished(),
+        "invitation acceptance must wait for the identity status transaction"
+    );
+
+    status_change
+        .commit()
+        .await
+        .expect("commit identity disable operation");
+    let result = acceptance.await.expect("acceptance task should complete");
+    assert!(matches!(
+        result,
+        Err(InvitationRepositoryError::NotFoundOrInvalid)
+    ));
+
+    let invitation_status: String =
+        sqlx::query_scalar("SELECT status FROM invitations WHERE id = $1")
+            .bind(invitation_id)
+            .fetch_one(&database)
+            .await
+            .expect("invitation status remains queryable");
+    assert_eq!(invitation_status, "pending");
+
+    let membership_exists: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM identity_organizations WHERE identity_id = $1 AND organization_id = $2)",
+    )
+    .bind(identity_id)
+    .bind(organization_id)
+    .fetch_one(&database)
+    .await
+    .expect("membership state remains queryable");
+    assert!(!membership_exists);
 }
