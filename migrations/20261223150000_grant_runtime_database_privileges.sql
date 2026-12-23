@@ -337,7 +337,10 @@ BEGIN
     END IF;
 
     IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'iam_operator') THEN
-        EXECUTE 'GRANT SELECT ON identities, email_outbox, platform_administrators, platform_admin_bootstrap_state TO iam_operator';
+        EXECUTE 'GRANT SELECT (id, status) ON identities TO iam_operator';
+        EXECUTE 'GRANT SELECT (id, invitation_id, status, encrypted_payload) ON email_outbox TO iam_operator';
+        EXECUTE 'GRANT SELECT (identity_id, status, revoked_at) ON platform_administrators TO iam_operator';
+        EXECUTE 'GRANT SELECT (singleton, consumed_at) ON platform_admin_bootstrap_state TO iam_operator';
         EXECUTE 'GRANT SELECT (id, status, expires_at) ON invitations TO iam_operator';
         -- PostgreSQL requires UPDATE on a column to take a row lock; the operator only locks identity rows while validating targets.
         EXECUTE 'GRANT UPDATE (updated_at) ON identities TO iam_operator';
