@@ -1730,7 +1730,6 @@ async fn password_change_rolls_back_when_refresh_token_revocation_fails() {
     assert_eq!(active_refresh_tokens, 1);
 }
 
-
 #[tokio::test]
 async fn invitation_acceptance_waits_for_identity_status_change() {
     let (state, database) = build_test_app_state().await;
@@ -1860,7 +1859,6 @@ async fn invitation_acceptance_waits_for_identity_status_change() {
     .expect("membership state remains queryable");
     assert!(!membership_exists);
 }
-
 
 #[tokio::test]
 async fn locking_identity_revokes_all_refresh_sessions() {
