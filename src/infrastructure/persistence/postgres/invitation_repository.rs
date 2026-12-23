@@ -274,7 +274,7 @@ impl InvitationRepository for PostgresInvitationRepository {
                  AND LOWER(BTRIM(inv.email)) = $2
                  AND i.status = 'active'
                  AND LOWER(BTRIM(i.email)) = $2
-               FOR UPDATE OF inv"#,
+               FOR UPDATE OF inv, i"#,
         )
         .bind(token_hash)
         .bind(normalized_email)
