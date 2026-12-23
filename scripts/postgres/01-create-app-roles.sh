@@ -24,10 +24,12 @@ ALTER ROLE iam_operator WITH LOGIN PASSWORD :'operator_password';
 
 GRANT CONNECT ON DATABASE rust_iam TO iam_migrator, iam_runtime, iam_operator;
 GRANT CREATE ON DATABASE rust_iam TO iam_migrator;
+REVOKE CREATE ON DATABASE rust_iam FROM iam_runtime, iam_operator;
 
 -- SECURITY DEFINER functions pin search_path to public. Do not allow untrusted
 -- roles to create objects there and shadow trusted tables or functions.
 REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+REVOKE CREATE ON SCHEMA public FROM iam_runtime, iam_operator;
 GRANT USAGE, CREATE ON SCHEMA public TO iam_migrator;
 GRANT USAGE ON SCHEMA public TO iam_runtime, iam_operator;
 
