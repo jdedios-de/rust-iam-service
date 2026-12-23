@@ -88,7 +88,7 @@ async fn platform_admin_break_glass_boundaries_are_enforced() {
         .expect("the first administrator should bootstrap successfully");
 
     let repeated_bootstrap = operations
-        .bootstrap_first_administrator(second_admin, "task-10-test", "bootstrap replay attempt")
+        .bootstrap_first_administrator(second_admin, &operator, "bootstrap replay attempt")
         .await;
     assert!(matches!(
         repeated_bootstrap,
@@ -146,14 +146,14 @@ async fn platform_admin_break_glass_boundaries_are_enforced() {
     operations
         .grant_administrator(
             second_admin,
-            "task-10-test",
+            &operator,
             "second platform administrator",
         )
         .await
         .expect("a second administrator should be grantable");
 
     let duplicate_grant = operations
-        .grant_administrator(second_admin, "task-10-test", "duplicate grant attempt")
+        .grant_administrator(second_admin, &operator, "duplicate grant attempt")
         .await;
     assert!(matches!(
         duplicate_grant,
@@ -163,7 +163,7 @@ async fn platform_admin_break_glass_boundaries_are_enforced() {
     operations
         .revoke_administrator(
             first_admin,
-            "task-10-test",
+            &operator,
             "rotate initial platform administrator",
         )
         .await
@@ -172,7 +172,7 @@ async fn platform_admin_break_glass_boundaries_are_enforced() {
     let last_admin_revoke = operations
         .revoke_administrator(
             second_admin,
-            "task-10-test",
+            &operator,
             "must preserve one active platform administrator",
         )
         .await;
@@ -184,7 +184,7 @@ async fn platform_admin_break_glass_boundaries_are_enforced() {
     operations
         .grant_administrator(
             first_admin,
-            "task-10-test",
+            &operator,
             "re-grant after explicit revocation",
         )
         .await
@@ -198,7 +198,7 @@ async fn platform_admin_break_glass_boundaries_are_enforced() {
     let inactive_grant = operations
         .grant_administrator(
             inactive_identity,
-            "task-10-test",
+            &operator,
             "inactive identities must not receive platform access",
         )
         .await;
@@ -221,6 +221,7 @@ async fn platform_admin_break_glass_boundaries_are_enforced() {
              AND details ->> 'operator' = 'task-10-test'
              AND details ->> 'database_principal' = $1"#,
     )
+    .bind(&operator)
     .bind(database_principal)
     .fetch_one(&pool)
     .await
