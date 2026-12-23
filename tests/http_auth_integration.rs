@@ -874,13 +874,11 @@ async fn login_ignores_spoofed_forwarded_ip_from_untrusted_client() {
     );
 }
 
-
 #[tokio::test]
 async fn protected_administration_routes_require_authentication_and_tenant_context() {
     let (state, database) = build_test_app_state().await;
     let rate_limiter: Arc<dyn AuthRateLimiter> = Arc::new(AllowAllRateLimiter);
-    let client_ip_config =
-        build_client_ip_config(&[]).expect("valid test client IP configuration");
+    let client_ip_config = build_client_ip_config(&[]).expect("valid test client IP configuration");
     let rocket = build_rocket(state, rate_limiter, client_ip_config, database);
     let client = Client::tracked(rocket)
         .await
@@ -888,13 +886,15 @@ async fn protected_administration_routes_require_authentication_and_tenant_conte
 
     let organization_id = Uuid::new_v4();
     let identity_id = Uuid::new_v4();
-    let path = format!(
-        "/api/v1/organizations/{organization_id}/admin/identities/{identity_id}/status"
-    );
+    let path =
+        format!("/api/v1/organizations/{organization_id}/admin/identities/{identity_id}/status");
 
     let missing_token = client
         .patch(path.clone())
-        .header(Header::new("X-Organization-ID", organization_id.to_string()))
+        .header(Header::new(
+            "X-Organization-ID",
+            organization_id.to_string(),
+        ))
         .header(ContentType::JSON)
         .body(json!({"status": "locked", "reason": "integration test"}).to_string())
         .dispatch()
@@ -911,13 +911,11 @@ async fn protected_administration_routes_require_authentication_and_tenant_conte
     assert_eq!(missing_tenant.status(), Status::BadRequest);
 }
 
-
 #[tokio::test]
 async fn protected_administration_routes_deny_identity_without_tenant_membership() {
     let (state, database) = build_test_app_state().await;
     let rate_limiter: Arc<dyn AuthRateLimiter> = Arc::new(AllowAllRateLimiter);
-    let client_ip_config =
-        build_client_ip_config(&[]).expect("valid test client IP configuration");
+    let client_ip_config = build_client_ip_config(&[]).expect("valid test client IP configuration");
     let rocket = build_rocket(state, rate_limiter, client_ip_config, database);
     let client = Client::tracked(rocket)
         .await
@@ -950,7 +948,10 @@ async fn protected_administration_routes_deny_identity_without_tenant_membership
         .await;
     assert_eq!(login.status(), Status::Ok);
     let login_body: Value = serde_json::from_str(
-        &login.into_string().await.expect("Login response should have a body"),
+        &login
+            .into_string()
+            .await
+            .expect("Login response should have a body"),
     )
     .expect("Login response should be valid JSON");
     let access_token = login_body["access_token"]
