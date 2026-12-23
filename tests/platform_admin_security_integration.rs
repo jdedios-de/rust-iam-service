@@ -74,13 +74,14 @@ async fn platform_admin_break_glass_boundaries_are_enforced() {
     let tenant_admin = register_identity(&pool, "tenant-admin").await;
     let inactive_identity = register_identity(&pool, "inactive-target").await;
 
+    let operator = format!("task-10-test-{}", Uuid::new_v4());
     let operations =
         PlatformAdministration::new(PostgresPlatformAdministrationRepository::new(pool.clone()));
 
     operations
         .bootstrap_first_administrator(
             first_admin,
-            "task-10-test",
+            &operator,
             "integration test initial bootstrap",
         )
         .await
@@ -211,7 +212,7 @@ async fn platform_admin_break_glass_boundaries_are_enforced() {
         .await
         .expect("database principal should be available");
     let audit_count: i64 = sqlx::query_scalar(
-        r#"SELECT COUNT(*) FROM security_audit_log
+        r#"SELECT COUNT(*) FROM public.security_audit_log
            WHERE event_type IN (
                'platform_administrator.bootstrap',
                'platform_administrator.break_glass_granted',
