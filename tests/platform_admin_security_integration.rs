@@ -57,7 +57,7 @@ async fn platform_admin_break_glass_boundaries_are_enforced() {
 
     let connect_options = sqlx::postgres::PgConnectOptions::from_str(&database_url)
         .expect("DATABASE_URL should be a valid PostgreSQL connection string")
-        .options(&format!("-c search_path={schema},public"));
+        .options([("search_path", format!("{schema},public"))]);
     let pool = sqlx::postgres::PgPoolOptions::new()
         .max_connections(10)
         .connect_with(connect_options)
