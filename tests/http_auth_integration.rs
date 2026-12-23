@@ -1660,8 +1660,8 @@ async fn password_change_rolls_back_when_refresh_token_revocation_fails() {
     )
     .bind(authenticated_identity_id)
     .fetch_one(&database)
-            .await
-            .expect("password credential exists");
+    .await
+    .expect("password credential exists");
 
     sqlx::query(
         r#"
@@ -1715,8 +1715,8 @@ async fn password_change_rolls_back_when_refresh_token_revocation_fails() {
     )
             .bind(authenticated_identity_id)
             .fetch_one(&database)
-            .await
-            .expect("password credential remains available");
+    .await
+    .expect("password credential remains available");
     assert_eq!(stored_hash, original_hash);
 
     let active_refresh_tokens: i64 = sqlx::query_scalar(
