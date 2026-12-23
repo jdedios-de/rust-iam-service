@@ -1761,12 +1761,11 @@ async fn invitation_acceptance_waits_for_identity_status_change() {
         .await;
     assert_eq!(registration.status(), Status::Ok);
 
-    let identity_id: Uuid =
-        sqlx::query_scalar("SELECT id FROM identities WHERE email = $1")
-            .bind(&email)
-            .fetch_one(&database)
-            .await
-            .expect("registered identity exists");
+    let identity_id: Uuid = sqlx::query_scalar("SELECT id FROM identities WHERE email = $1")
+        .bind(&email)
+        .fetch_one(&database)
+        .await
+        .expect("registered identity exists");
     let organization_id: Uuid =
         sqlx::query_scalar("SELECT id FROM organizations WHERE code = 'default'")
             .fetch_one(&database)
