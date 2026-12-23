@@ -1,15 +1,12 @@
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use thiserror::Error;
-use uuid::Uuid;
 
 use crate::domain::value_objects::{identity_id::IdentityId, organization_id::OrganizationId};
 
 #[derive(Debug, Clone)]
 pub struct TenantIdentitySummary {
     pub identity_id: IdentityId,
-    pub user_id: Uuid,
-    pub email: String,
     pub identity_status: String,
     pub membership_status: String,
     pub joined_at: DateTime<Utc>,
@@ -18,7 +15,6 @@ pub struct TenantIdentitySummary {
 #[derive(Debug, Clone)]
 pub struct TenantMembershipSummary {
     pub identity_id: IdentityId,
-    pub email: String,
     pub status: String,
     pub joined_at: DateTime<Utc>,
 }
