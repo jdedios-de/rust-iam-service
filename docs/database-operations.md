@@ -40,7 +40,7 @@ PostgreSQL initialization scripts run only when the data directory is first init
 1. Ensure the current PostgreSQL container has the new role-password environment variables from `.env` (recreate the container if needed; do not remove its volume).
 2. Run the mounted role-provisioning script manually:
 
-       docker compose exec postgres /docker-entrypoint-initdb.d/01-create-app-roles.sh
+       docker compose exec postgres sh /docker-entrypoint-initdb.d/01-create-app-roles.sh
 
 3. Run the migration service:
 
