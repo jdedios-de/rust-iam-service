@@ -27,6 +27,7 @@ use rust_iam_service::{
             authorization_repository::PostgresAuthorizationRepository,
             connection::create_connection_pool, identity_repository::PostgresIdentityRepository,
             membership_administration_repository::PostgresMembershipAdministrationRepository,
+            role_repository::PostgresRoleRepository,
             password_credential_repository::PostgresPasswordCredentialRepository,
             refresh_token_repository::PostgresRefreshTokenRepository,
             registration_transaction::PostgresRegistrationTransaction,
@@ -166,6 +167,8 @@ async fn build_test_app_state() -> (AppState, sqlx::PgPool) {
 
     let state = AppState {
         authorization_repository: Arc::new(PostgresAuthorizationRepository::new(pool.clone())),
+        identity_repository: Arc::new(PostgresIdentityRepository::new(pool.clone())),
+        role_repository: Arc::new(PostgresRoleRepository::new(pool.clone())),
         register_identity,
         authenticate_identity,
         refresh_identity,
