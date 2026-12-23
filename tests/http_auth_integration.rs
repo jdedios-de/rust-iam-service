@@ -2277,3 +2277,124 @@ async fn password_change_invalidates_existing_access_tokens() {
 
     database.close().await;
 }
+
+
+#[tokio::test]
+async fn identity_reactivation_does_not_revive_old_access_tokens() {
+    let (state, database) = build_test_app_state().await;
+    let manage_membership = state.manage_membership.clone();
+    let rate_limiter: Arc<dyn AuthRateLimiter> = Arc::new(AllowAllRateLimiter);
+    let client_ip_config = build_client_ip_config(&[]).expect("valid test client IP configuration");
+    let client = Client::tracked(build_rocket(
+        state,
+        rate_limiter,
+        client_ip_config,
+        database.clone(),
+    ))
+    .await
+    .expect("Could not create Rocket test client");
+
+    let password = "StrongPassword123!";
+    let actor_email = format!("version-admin-{}@example.com", Uuid::new_v4());
+    let target_email = format!("version-target-{}@example.com", Uuid::new_v4());
+
+    for (email, user_id) in [
+        (actor_email.as_str(), Uuid::new_v4()),
+        (target_email.as_str(), Uuid::new_v4()),
+    ] {
+        let registration = client
+            .post("/api/v1/auth/register")
+            .remote(TEST_REMOTE)
+            .header(ContentType::JSON)
+            .body(
+                json!({"user_id": user_id, "email": email, "password": password}).to_string(),
+            )
+            .dispatch()
+            .await;
+        assert_eq!(registration.status(), Status::Ok);
+    }
+
+    let actor_login = client
+        .post("/api/v1/auth/login")
+        .remote(TEST_REMOTE)
+        .header(ContentType::JSON)
+        .body(json!({"email": actor_email, "password": password}).to_string())
+        .dispatch()
+        .await;
+    assert_eq!(actor_login.status(), Status::Ok);
+    let actor_body: Value =
+        serde_json::from_str(&actor_login.into_string().await.expect("actor login body"))
+            .expect("valid actor login");
+    let actor_id = Uuid::parse_str(actor_body["identity_id"].as_str().unwrap()).unwrap();
+
+    let target_login = client
+        .post("/api/v1/auth/login")
+        .remote(TEST_REMOTE)
+        .header(ContentType::JSON)
+        .body(json!({"email": target_email, "password": password}).to_string())
+        .dispatch()
+        .await;
+    assert_eq!(target_login.status(), Status::Ok);
+    let target_body: Value =
+        serde_json::from_str(&target_login.into_string().await.expect("target login body"))
+            .expect("valid target login");
+    let target_id = Uuid::parse_str(target_body["identity_id"].as_str().unwrap()).unwrap();
+    let old_access_token = target_body["access_token"]
+        .as_str()
+        .expect("target access token")
+        .to_owned();
+
+    let organization_id: Uuid =
+        sqlx::query_scalar("SELECT id FROM organizations WHERE code = 'default'")
+            .fetch_one(&database)
+            .await
+            .expect("default organization");
+    sqlx::query(
+        r#"INSERT INTO identity_roles (identity_id, organization_id, role_id)
+           SELECT $1, $2, id FROM roles WHERE code = 'ADMIN'"#,
+    )
+    .bind(actor_id)
+    .bind(organization_id)
+    .execute(&database)
+    .await
+    .expect("grant tenant ADMIN role");
+
+    for new_status in [IdentityStatus::Locked, IdentityStatus::Active] {
+        manage_membership
+            .change_identity_status(IdentityStatusChange {
+                actor_id: IdentityId::new(actor_id),
+                target_id: IdentityId::new(target_id),
+                organization_id: OrganizationId::new(organization_id),
+                new_status,
+                reason: "access token version regression test".to_owned(),
+                request_id: None,
+                client_ip: None,
+            })
+            .await
+            .expect("change target identity status");
+    }
+
+    let auth_version: i64 =
+        sqlx::query_scalar("SELECT auth_version FROM identities WHERE id = $1")
+            .bind(target_id)
+            .fetch_one(&database)
+            .await
+            .expect("identity authentication version");
+    assert_eq!(auth_version, 3, "lock and reactivation each increment version");
+
+    let verification = client
+        .get("/api/v1/auth/verify")
+        .header(Header::new(
+            "Authorization",
+            format!("Bearer {old_access_token}"),
+        ))
+        .dispatch()
+        .await;
+    assert_eq!(
+        verification.status(),
+        Status::Unauthorized,
+        "reactivation must not revive an access token issued before the lock"
+    );
+
+    database.close().await;
+}
