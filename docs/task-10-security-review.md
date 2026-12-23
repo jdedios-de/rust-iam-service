@@ -1,0 +1,86 @@
+# Task 10 security review and production-readiness findings
+
+**Review target:** PR #46, commit `3c89452affa7ffef956dd2850d3b855d9f91cd5c`  
+**Review type:** read-only code, migration, container, CI, and operational-documentation review  
+**Disposition:** the code-level hardening in this PR is valuable, but the service is **not yet production-ready** until the high-priority deployment risks below are addressed.
+
+This document distinguishes implemented controls from residual risks. A green CI run proves that the configured build, lint, test, and container checks pass; it does not prove that production database privileges, secret distribution, backup recovery, or external audit retention are correctly configured.
+
+## 1. Controls confirmed in the reviewed code
+
+- Access JWTs carry an identity `auth_version`. Password changes and identity status transitions increment it transactionally, and authenticated routes compare it with current database state.
+- Login refresh-session persistence, password changes, and invitation acceptance re-check the expected identity version under database row locks.
+- The application container runs as UID/GID 10001. Compose makes its root filesystem read-only, drops Linux capabilities, enables `no-new-privileges`, and provides a bounded writable `/tmp`.
+- Tenant authorization loads current identity, membership, role, and permission state from PostgreSQL; the organization header is not treated as proof of membership.
+- Invitation bearer tokens are stored as hashes in the invitation table. Email payloads are encrypted before being written to the outbox, and successful delivery erases the encrypted payload.
+- The outbox uses PostgreSQL row locking and `SKIP LOCKED`, bounded retry counts, backoff, and documented at-least-once delivery semantics.
+- Privileged lifecycle operations are audited transactionally. The audit table has append-only triggers and a hash chain.
+- CI checks formatting, Clippy, build, tests, and the runtime image's configured non-root user.
+
+## 2. Residual findings
+
+### HIGH — Runtime database credentials have migration-level privileges
+
+The current startup path calls `database::initialize`, which creates the application pool and runs SQLx migrations through that same pool. The Compose PostgreSQL service sets `POSTGRES_USER=iam_user`; the official PostgreSQL image creates that bootstrap account as a superuser by default. The API therefore runs with a database credential capable of changing schema and bypassing application-level data protections.
+
+**Impact:** compromise of the API process can become compromise of the entire database, including authorization state and the audit chain.
+
+**Required remediation before production:** introduce a one-shot migration execution path using a separately provisioned migration-owner credential, and give the long-running API a narrowly scoped non-owner runtime role. The runtime role should receive only the table operations needed by HTTP routes and the outbox worker; it should not be able to modify platform-administrator grants, role-permission mappings, migration metadata, or audit rows directly. Keep break-glass administration on a separately controlled operator credential. Do not solve this by simply granting the runtime role broad DML on every table.
+
+**Status:** documented but not fixed by this PR yet. Treat as a production deployment blocker.
+
+### MEDIUM — Authentication and invitation limits are IP-only
+
+The Redis limiter constructs keys from the operation scope and client IP. The current policy is five requests per 60 seconds. Invitation creation uses the same IP-based policy; there is no organization-level invitation quota or account-aware limit.
+
+**Impact:** users behind a shared NAT can block one another, while an attacker distributed across IP addresses can evade a per-IP-only ceiling. A tenant administrator's invitation activity is not bounded across multiple source IPs.
+
+**Recommended remediation:** add account-aware controls for login/password operations using a privacy-preserving stable account key, and an organization-level invitation quota in addition to the IP ceiling. Keep the Redis operation atomic and fail closed when the limiter is unavailable. Choose production thresholds from expected traffic and abuse monitoring rather than treating the current five-per-minute value as universally correct.
+
+**Status:** residual application-level hardening item.
+
+### MEDIUM — Outbox leases do not renew during SMTP delivery
+
+A claimed outbox row receives a five-minute lease. The worker does not renew that lease while awaiting SMTP. The SMTP adapter has 20-second socket read/write timeouts, but connection establishment has no explicit application-level deadline and there is no single end-to-end send deadline.
+
+**Impact:** if a delivery attempt exceeds the lease, another application instance can reclaim the row and send a duplicate. A provider may also accept a message before the process loses the database connection and fails to mark the row as sent; a later retry can send it again. These cases are consistent with the documented at-least-once guarantee, not exactly-once delivery.
+
+The worker checks invitation validity when claiming the outbox row. A concurrent revocation after that check can still result in a stale email being sent; acceptance remains blocked by the invitation's database state.
+
+**Recommended remediation:** bound the complete SMTP attempt, renew the processing lease while a claim is actively being processed, and re-check invitation state immediately before sending to narrow the revocation window. Preserve at-least-once semantics and document that a narrow duplicate/stale-notification race cannot be eliminated around an external SMTP side effect without provider idempotency or a different delivery protocol.
+
+**Status:** residual reliability/security hardening item; current behavior is explicitly at-least-once.
+
+### HIGH — Audit hash chaining is not an independent immutable record
+
+The append-only triggers and SHA-256 chain help detect accidental or ordinary application-level mutation. They do not protect against a PostgreSQL owner or superuser who can alter the table, disable triggers, replace functions, or rewrite the chain.
+
+**Impact:** an attacker with database-owner privileges could rewrite historical audit events and recompute the chain.
+
+**Required production control:** periodically export signed audit checkpoints or batches to independently administered immutable/WORM storage. Run chain verification on a schedule and alert on verification failures or missed exports. Keep the external anchor credentials and storage administration separate from the IAM database administrators.
+
+**Status:** limitation is accurately disclosed in the README; external anchoring and alert delivery remain operational work.
+
+### HIGH — Production secrets, recovery, and alerting remain deployment responsibilities
+
+The invitation encryption key and SMTP credentials are supplied through environment configuration. Automatic multi-key rotation is not implemented. Losing the outbox encryption key makes retained encrypted payloads unreadable. The repository documents backup/restore and key handling, but does not itself configure a production secret manager, independently protected backups, restore drills, or incident-response alert delivery.
+
+**Required production controls:** use a managed secret store or equivalent protected deployment mechanism; back up and rotate the invitation encryption key with a documented re-encryption procedure; encrypt database backups; test restore procedures; configure TLS at the public edge; and route security, audit-verification, database, and outbox alerts to an actively monitored destination.
+
+**Status:** operational deployment gate, not something CI can validate.
+
+### ACCEPTED V1 DESIGN — No PostgreSQL row-level security
+
+The approved v1 design uses explicit organization predicates and a server-loaded tenant authorization principal rather than PostgreSQL RLS. The current code follows that design. RLS remains a possible defense-in-depth improvement, but should be evaluated with actual connection-pooling and tenant-context behavior rather than added without a safe context model.
+
+## 3. Recommended completion order
+
+1. **Separate migration and runtime database privileges.** This is the first code-level blocker because the current runtime credential is effectively a database superuser in the supplied Compose setup.
+2. Add account-aware and organization-level quotas without removing the current IP controls.
+3. Bound SMTP delivery and renew outbox leases; retain documented at-least-once behavior.
+4. Configure independent audit anchoring, verification alerts, secrets management, backup/restore, and incident-response operations in the target deployment environment.
+5. Revisit RLS only as a deliberate follow-up design decision.
+
+## 4. Merge and deployment decision
+
+PR #46 should remain a draft until the database privilege split and the agreed application-level remediations are implemented and tested, or until any intentionally deferred items are explicitly accepted as documented deployment risks. Even after merge, production deployment must remain blocked until the operational controls in sections 2 and 3 are configured and verified.
