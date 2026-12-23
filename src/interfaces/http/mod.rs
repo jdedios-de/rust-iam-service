@@ -20,8 +20,13 @@ use crate::interfaces::http::rate_limiting::{AuthRateLimiterState, too_many_requ
 use app_state::AppState;
 use openapi::ApiDoc;
 use routes::{
+    administration::{update_identity_status, update_membership_status},
     auth::{change_password, login, logout, refresh, register, verify_token},
+    directory::{get_tenant_identity, list_tenant_identities, list_tenant_memberships},
     health::{live, ready},
+    identity::get_self_identity,
+    invitations::{accept_invitation, create_invitation, list_invitations, revoke_invitation},
+    roles::list_tenant_roles,
 };
 
 pub fn build_rocket(
@@ -48,6 +53,22 @@ pub fn build_rocket(
                 refresh,
                 logout,
                 change_password
+            ],
+        )
+        .mount("/api/v1/identities", rocket::routes![get_self_identity])
+        .mount("/api/v1/invitations", rocket::routes![accept_invitation])
+        .mount(
+            "/api/v1/organizations",
+            rocket::routes![
+                update_identity_status,
+                update_membership_status,
+                list_tenant_roles,
+                list_tenant_identities,
+                get_tenant_identity,
+                list_tenant_memberships,
+                create_invitation,
+                list_invitations,
+                revoke_invitation
             ],
         )
         .mount(

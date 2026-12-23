@@ -17,6 +17,7 @@ use rust_iam_service::{
         authenticate_identity::{AuthenticateIdentity, AuthenticationTokenDependencies},
         change_password::ChangePassword,
         logout_identity::LogoutIdentity,
+        manage_invitation::ManageInvitation,
         manage_membership::ManageMembership,
         refresh_identity::RefreshIdentity,
         register_identity::RegisterIdentity,
@@ -26,14 +27,19 @@ use rust_iam_service::{
         persistence::postgres::{
             authorization_repository::PostgresAuthorizationRepository,
             connection::create_connection_pool, identity_repository::PostgresIdentityRepository,
+            invitation_repository::PostgresInvitationRepository,
             membership_administration_repository::PostgresMembershipAdministrationRepository,
             password_credential_repository::PostgresPasswordCredentialRepository,
             refresh_token_repository::PostgresRefreshTokenRepository,
             registration_transaction::PostgresRegistrationTransaction,
+            role_repository::PostgresRoleRepository,
+            tenant_directory_repository::PostgresTenantDirectoryRepository,
         },
         security::{
-            argon2_password_hasher::Argon2PasswordHasher, jwt_token_issuer::JwtTokenIssuer,
-            jwt_token_verifier::JwtTokenVerifier,
+            argon2_password_hasher::Argon2PasswordHasher,
+            invitation_payload_cipher::InvitationPayloadCipher,
+            invitation_token_generator::SecureInvitationTokenGenerator,
+            jwt_token_issuer::JwtTokenIssuer, jwt_token_verifier::JwtTokenVerifier,
             refresh_token_generator::SecureRefreshTokenGenerator,
         },
     },
@@ -164,15 +170,28 @@ async fn build_test_app_state() -> (AppState, sqlx::PgPool) {
         PostgresMembershipAdministrationRepository::new(pool.clone()),
     ));
 
+    let invitation_rate_limiter: Arc<dyn AuthRateLimiter> = Arc::new(AllowAllRateLimiter);
+    let manage_invitation = Arc::new(ManageInvitation::new(
+        PostgresInvitationRepository::new(pool.clone()),
+        SecureInvitationTokenGenerator,
+        invitation_rate_limiter,
+        InvitationPayloadCipher::from_hex_key(&"11".repeat(32))
+            .expect("valid test invitation encryption key"),
+        "https://example.test/invitations".to_owned(),
+    ));
+
     let state = AppState {
         authorization_repository: Arc::new(PostgresAuthorizationRepository::new(pool.clone())),
+        identity_repository: Arc::new(PostgresIdentityRepository::new(pool.clone())),
+        role_repository: Arc::new(PostgresRoleRepository::new(pool.clone())),
+        tenant_directory_repository: Arc::new(PostgresTenantDirectoryRepository::new(pool.clone())),
         register_identity,
         authenticate_identity,
         refresh_identity,
         logout_identity,
         change_password,
         manage_membership,
-        manage_invitation: None,
+        manage_invitation: Some(manage_invitation),
         token_verifier,
         audit_logger: Arc::new(AuditLogger::new(pool.clone())),
     };
@@ -872,4 +891,588 @@ async fn login_ignores_spoofed_forwarded_ip_from_untrusted_client() {
         !recorded_ips.contains(&"203.0.113.50".parse().unwrap()),
         "Forwarded IP from an untrusted client must be ignored"
     );
+}
+
+#[tokio::test]
+async fn protected_administration_routes_require_authentication_and_tenant_context() {
+    let (state, database) = build_test_app_state().await;
+    let rate_limiter: Arc<dyn AuthRateLimiter> = Arc::new(AllowAllRateLimiter);
+    let client_ip_config = build_client_ip_config(&[]).expect("valid test client IP configuration");
+    let rocket = build_rocket(state, rate_limiter, client_ip_config, database);
+    let client = Client::tracked(rocket)
+        .await
+        .expect("Could not create Rocket test client");
+
+    let organization_id = Uuid::new_v4();
+    let identity_id = Uuid::new_v4();
+    let path =
+        format!("/api/v1/organizations/{organization_id}/admin/identities/{identity_id}/status");
+
+    let missing_token = client
+        .patch(path.clone())
+        .header(Header::new(
+            "X-Organization-ID",
+            organization_id.to_string(),
+        ))
+        .header(ContentType::JSON)
+        .body(json!({"status": "locked", "reason": "integration test"}).to_string())
+        .dispatch()
+        .await;
+    assert_eq!(missing_token.status(), Status::Unauthorized);
+
+    let missing_tenant = client
+        .patch(path)
+        .header(Header::new("Authorization", "Bearer invalid-token"))
+        .header(ContentType::JSON)
+        .body(json!({"status": "locked", "reason": "integration test"}).to_string())
+        .dispatch()
+        .await;
+    assert_eq!(missing_tenant.status(), Status::BadRequest);
+}
+
+#[tokio::test]
+async fn protected_administration_routes_deny_identity_without_tenant_membership() {
+    let (state, database) = build_test_app_state().await;
+    let rate_limiter: Arc<dyn AuthRateLimiter> = Arc::new(AllowAllRateLimiter);
+    let client_ip_config = build_client_ip_config(&[]).expect("valid test client IP configuration");
+    let rocket = build_rocket(state, rate_limiter, client_ip_config, database);
+    let client = Client::tracked(rocket)
+        .await
+        .expect("Could not create Rocket test client");
+
+    let email = format!("tenant-isolation-{}@example.test", Uuid::new_v4());
+    let password = "StrongPassword123!";
+    let registration = client
+        .post("/api/v1/auth/register")
+        .remote(TEST_REMOTE)
+        .header(ContentType::JSON)
+        .body(
+            json!({
+                "user_id": Uuid::new_v4(),
+                "email": email,
+                "password": password
+            })
+            .to_string(),
+        )
+        .dispatch()
+        .await;
+    assert_eq!(registration.status(), Status::Ok);
+
+    let login = client
+        .post("/api/v1/auth/login")
+        .remote(TEST_REMOTE)
+        .header(ContentType::JSON)
+        .body(json!({"email": email, "password": password}).to_string())
+        .dispatch()
+        .await;
+    assert_eq!(login.status(), Status::Ok);
+    let login_body: Value = serde_json::from_str(
+        &login
+            .into_string()
+            .await
+            .expect("Login response should have a body"),
+    )
+    .expect("Login response should be valid JSON");
+    let access_token = login_body["access_token"]
+        .as_str()
+        .expect("Login response should include an access token");
+
+    // Registration grants membership only in the default organization.
+    // A different organization UUID must not resolve an authorization principal.
+    let other_organization_id = Uuid::new_v4();
+    let target_identity_id = Uuid::new_v4();
+    let response = client
+        .patch(format!(
+            "/api/v1/organizations/{other_organization_id}/admin/identities/{target_identity_id}/status"
+        ))
+        .header(Header::new(
+            "Authorization",
+            format!("Bearer {access_token}"),
+        ))
+        .header(Header::new(
+            "X-Organization-ID",
+            other_organization_id.to_string(),
+        ))
+        .header(ContentType::JSON)
+        .body(json!({"status": "locked", "reason": "tenant isolation test"}).to_string())
+        .dispatch()
+        .await;
+
+    assert_eq!(response.status(), Status::Forbidden);
+}
+
+#[tokio::test]
+async fn self_identity_route_returns_only_the_authenticated_identity() {
+    let (state, database) = build_test_app_state().await;
+    let rate_limiter: Arc<dyn AuthRateLimiter> = Arc::new(AllowAllRateLimiter);
+    let client_ip_config = build_client_ip_config(&[]).expect("valid test client IP configuration");
+    let client = Client::tracked(build_rocket(
+        state,
+        rate_limiter,
+        client_ip_config,
+        database.clone(),
+    ))
+    .await
+    .expect("Could not create Rocket test client");
+
+    let user_id = Uuid::new_v4();
+    let email = format!("self-read-{}@example.com", Uuid::new_v4());
+    let password = "StrongPassword123!";
+    let registration = client
+        .post("/api/v1/auth/register")
+        .remote(TEST_REMOTE)
+        .header(ContentType::JSON)
+        .body(
+            json!({
+                "user_id": user_id,
+                "email": email,
+                "password": password
+            })
+            .to_string(),
+        )
+        .dispatch()
+        .await;
+    assert_eq!(registration.status(), Status::Ok);
+
+    let login = client
+        .post("/api/v1/auth/login")
+        .remote(TEST_REMOTE)
+        .header(ContentType::JSON)
+        .body(json!({"email": email, "password": password}).to_string())
+        .dispatch()
+        .await;
+    assert_eq!(login.status(), Status::Ok);
+    let login_body: Value =
+        serde_json::from_str(&login.into_string().await.expect("login response body"))
+            .expect("valid login JSON");
+    let token = login_body["access_token"].as_str().expect("access token");
+    let identity_id = login_body["identity_id"].as_str().expect("identity ID");
+    let organization_id: Uuid =
+        sqlx::query_scalar("SELECT id FROM organizations WHERE code = 'default'")
+            .fetch_one(&database)
+            .await
+            .expect("default organization");
+
+    let response = client
+        .get("/api/v1/identities/me")
+        .header(Header::new("Authorization", format!("Bearer {token}")))
+        .header(Header::new(
+            "X-Organization-ID",
+            organization_id.to_string(),
+        ))
+        .dispatch()
+        .await;
+    assert_eq!(response.status(), Status::Ok);
+    let body: Value = serde_json::from_str(
+        &response
+            .into_string()
+            .await
+            .expect("self identity response"),
+    )
+    .expect("valid self identity JSON");
+    assert_eq!(body["identity_id"], identity_id);
+    assert_eq!(body["user_id"], user_id.to_string());
+    assert_eq!(body["email"], email);
+    assert_eq!(body["status"], "active");
+    assert!(body.get("password_hash").is_none());
+    assert!(body.get("refresh_token").is_none());
+}
+
+#[tokio::test]
+async fn tenant_role_catalogue_requires_role_read_permission() {
+    let (state, database) = build_test_app_state().await;
+    let rate_limiter: Arc<dyn AuthRateLimiter> = Arc::new(AllowAllRateLimiter);
+    let client_ip_config = build_client_ip_config(&[]).expect("valid test client IP configuration");
+    let client = Client::tracked(build_rocket(
+        state,
+        rate_limiter,
+        client_ip_config,
+        database.clone(),
+    ))
+    .await
+    .expect("Could not create Rocket test client");
+
+    let user_id = Uuid::new_v4();
+    let email = format!("role-read-{}@example.com", Uuid::new_v4());
+    let password = "StrongPassword123!";
+    let registration = client
+        .post("/api/v1/auth/register")
+        .remote(TEST_REMOTE)
+        .header(ContentType::JSON)
+        .body(
+            json!({
+                "user_id": user_id,
+                "email": email,
+                "password": password
+            })
+            .to_string(),
+        )
+        .dispatch()
+        .await;
+    assert_eq!(registration.status(), Status::Ok);
+
+    let login = client
+        .post("/api/v1/auth/login")
+        .remote(TEST_REMOTE)
+        .header(ContentType::JSON)
+        .body(json!({"email": email, "password": password}).to_string())
+        .dispatch()
+        .await;
+    assert_eq!(login.status(), Status::Ok);
+    let login_body: Value =
+        serde_json::from_str(&login.into_string().await.expect("login response body"))
+            .expect("valid login JSON");
+    let token = login_body["access_token"].as_str().expect("access token");
+    let organization_id: Uuid =
+        sqlx::query_scalar("SELECT id FROM organizations WHERE code = 'default'")
+            .fetch_one(&database)
+            .await
+            .expect("default organization");
+
+    let response = client
+        .get(format!(
+            "/api/v1/organizations/{organization_id}/admin/roles"
+        ))
+        .header(Header::new("Authorization", format!("Bearer {token}")))
+        .header(Header::new(
+            "X-Organization-ID",
+            organization_id.to_string(),
+        ))
+        .dispatch()
+        .await;
+    assert_eq!(response.status(), Status::Forbidden);
+}
+
+#[tokio::test]
+async fn tenant_admin_can_read_only_the_selected_organization_directory() {
+    let (state, database) = build_test_app_state().await;
+    let rate_limiter: Arc<dyn AuthRateLimiter> = Arc::new(AllowAllRateLimiter);
+    let client_ip_config = build_client_ip_config(&[]).expect("valid test client IP configuration");
+    let client = Client::tracked(build_rocket(
+        state,
+        rate_limiter,
+        client_ip_config,
+        database.clone(),
+    ))
+    .await
+    .expect("Could not create Rocket test client");
+
+    let user_id = Uuid::new_v4();
+    let email = format!("tenant-admin-read-{}@example.com", Uuid::new_v4());
+    let password = "StrongPassword123!";
+    let registration = client
+        .post("/api/v1/auth/register")
+        .remote(TEST_REMOTE)
+        .header(ContentType::JSON)
+        .body(json!({"user_id": user_id, "email": email, "password": password}).to_string())
+        .dispatch()
+        .await;
+    assert_eq!(registration.status(), Status::Ok);
+
+    let login = client
+        .post("/api/v1/auth/login")
+        .remote(TEST_REMOTE)
+        .header(ContentType::JSON)
+        .body(json!({"email": email, "password": password}).to_string())
+        .dispatch()
+        .await;
+    assert_eq!(login.status(), Status::Ok);
+    let login_body: Value =
+        serde_json::from_str(&login.into_string().await.expect("login response body"))
+            .expect("valid login JSON");
+    let token = login_body["access_token"].as_str().expect("access token");
+    let identity_id: Uuid = login_body["identity_id"]
+        .as_str()
+        .expect("identity ID")
+        .parse()
+        .unwrap();
+    let organization_id: Uuid =
+        sqlx::query_scalar("SELECT id FROM organizations WHERE code = 'default'")
+            .fetch_one(&database)
+            .await
+            .expect("default organization");
+
+    sqlx::query(
+        r#"INSERT INTO identity_roles (identity_id, organization_id, role_id)
+           SELECT $1, $2, id FROM roles WHERE code = 'ADMIN'"#,
+    )
+    .bind(identity_id)
+    .bind(organization_id)
+    .execute(&database)
+    .await
+    .expect("grant tenant ADMIN role for route test");
+
+    let auth_header = Header::new("Authorization", format!("Bearer {token}"));
+    let org_header = Header::new("X-Organization-ID", organization_id.to_string());
+
+    let identities = client
+        .get(format!(
+            "/api/v1/organizations/{organization_id}/admin/identities"
+        ))
+        .header(auth_header.clone())
+        .header(org_header.clone())
+        .dispatch()
+        .await;
+    assert_eq!(identities.status(), Status::Ok);
+    let identities_body: Value =
+        serde_json::from_str(&identities.into_string().await.expect("identity list body"))
+            .expect("valid identity list JSON");
+    assert!(
+        identities_body["identities"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| item["identity_id"] == identity_id.to_string())
+    );
+
+    let detail = client
+        .get(format!(
+            "/api/v1/organizations/{organization_id}/admin/identities/{identity_id}"
+        ))
+        .header(auth_header.clone())
+        .header(org_header.clone())
+        .dispatch()
+        .await;
+    assert_eq!(detail.status(), Status::Ok);
+
+    let memberships = client
+        .get(format!(
+            "/api/v1/organizations/{organization_id}/admin/memberships"
+        ))
+        .header(auth_header.clone())
+        .header(org_header.clone())
+        .dispatch()
+        .await;
+    assert_eq!(memberships.status(), Status::Ok);
+
+    let roles = client
+        .get(format!(
+            "/api/v1/organizations/{organization_id}/admin/roles"
+        ))
+        .header(auth_header)
+        .header(org_header)
+        .dispatch()
+        .await;
+    assert_eq!(roles.status(), Status::Ok);
+    let roles_body: Value =
+        serde_json::from_str(&roles.into_string().await.expect("role list body"))
+            .expect("valid role list JSON");
+    assert!(
+        roles_body["roles"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|role| role["code"] == "ADMIN")
+    );
+}
+
+#[tokio::test]
+async fn tenant_admin_can_create_list_and_revoke_invitations_over_http() {
+    let (state, database) = build_test_app_state().await;
+    let rate_limiter: Arc<dyn AuthRateLimiter> = Arc::new(AllowAllRateLimiter);
+    let client_ip_config = build_client_ip_config(&[]).expect("valid test client IP configuration");
+    let client = Client::tracked(build_rocket(
+        state,
+        rate_limiter,
+        client_ip_config,
+        database.clone(),
+    ))
+    .await
+    .expect("Could not create Rocket test client");
+
+    let email = format!("invitation-admin-{}@example.test", Uuid::new_v4());
+    let password = "StrongPassword123!";
+    let registration = client
+        .post("/api/v1/auth/register")
+        .remote(TEST_REMOTE)
+        .header(ContentType::JSON)
+        .body(
+            json!({
+                "user_id": Uuid::new_v4(),
+                "email": email,
+                "password": password
+            })
+            .to_string(),
+        )
+        .dispatch()
+        .await;
+    assert_eq!(registration.status(), Status::Ok);
+
+    let login = client
+        .post("/api/v1/auth/login")
+        .remote(TEST_REMOTE)
+        .header(ContentType::JSON)
+        .body(json!({"email": email, "password": password}).to_string())
+        .dispatch()
+        .await;
+    assert_eq!(login.status(), Status::Ok);
+    let login_body: Value = serde_json::from_str(&login.into_string().await.expect("login body"))
+        .expect("valid login JSON");
+    let token = login_body["access_token"].as_str().expect("access token");
+    let identity_id = Uuid::parse_str(login_body["identity_id"].as_str().expect("identity ID"))
+        .expect("valid identity ID");
+    let organization_id: Uuid =
+        sqlx::query_scalar("SELECT id FROM organizations WHERE code = 'default'")
+            .fetch_one(&database)
+            .await
+            .expect("default organization");
+
+    sqlx::query(
+        r#"INSERT INTO identity_roles (identity_id, organization_id, role_id)
+           SELECT $1, $2, id FROM roles WHERE code = 'ADMIN'"#,
+    )
+    .bind(identity_id)
+    .bind(organization_id)
+    .execute(&database)
+    .await
+    .expect("grant tenant ADMIN role for invitation route test");
+
+    let auth = Header::new("Authorization", format!("Bearer {token}"));
+    let tenant = Header::new("X-Organization-ID", organization_id.to_string());
+    let invited_email = format!("invitee-{}@example.test", Uuid::new_v4());
+
+    let created = client
+        .post(format!(
+            "/api/v1/organizations/{organization_id}/admin/invitations"
+        ))
+        .header(auth.clone())
+        .header(tenant.clone())
+        .header(ContentType::JSON)
+        .body(json!({"email": invited_email}).to_string())
+        .dispatch()
+        .await;
+    assert_eq!(created.status(), Status::Created);
+    let created_body: Value = serde_json::from_str(
+        &created
+            .into_string()
+            .await
+            .expect("created invitation body"),
+    )
+    .expect("valid invitation JSON");
+    let invitation_id = created_body["invitation_id"]
+        .as_str()
+        .expect("invitation ID")
+        .to_owned();
+    assert_eq!(created_body["status"], "pending");
+    assert!(created_body.get("token").is_none());
+
+    let listed = client
+        .get(format!(
+            "/api/v1/organizations/{organization_id}/admin/invitations"
+        ))
+        .header(auth.clone())
+        .header(tenant.clone())
+        .dispatch()
+        .await;
+    assert_eq!(listed.status(), Status::Ok);
+    let listed_body: Value =
+        serde_json::from_str(&listed.into_string().await.expect("invitation list body"))
+            .expect("valid invitation list JSON");
+    let listed_invitation = listed_body["invitations"]
+        .as_array()
+        .expect("invitation array")
+        .iter()
+        .find(|item| item["invitation_id"] == invitation_id)
+        .expect("created invitation should be listed");
+    assert_eq!(listed_invitation["email"], invited_email);
+    assert!(listed_invitation.get("token").is_none());
+
+    let revoked = client
+        .delete(format!(
+            "/api/v1/organizations/{organization_id}/admin/invitations/{invitation_id}"
+        ))
+        .header(auth)
+        .header(tenant)
+        .dispatch()
+        .await;
+    assert_eq!(revoked.status(), Status::NoContent);
+
+    let listed_after_revoke = client
+        .get(format!(
+            "/api/v1/organizations/{organization_id}/admin/invitations"
+        ))
+        .header(Header::new("Authorization", format!("Bearer {token}")))
+        .header(Header::new(
+            "X-Organization-ID",
+            organization_id.to_string(),
+        ))
+        .dispatch()
+        .await;
+    assert_eq!(listed_after_revoke.status(), Status::Ok);
+    let after_revoke_body: Value = serde_json::from_str(
+        &listed_after_revoke
+            .into_string()
+            .await
+            .expect("invitation list body"),
+    )
+    .expect("valid invitation list JSON");
+    let revoked_invitation = after_revoke_body["invitations"]
+        .as_array()
+        .expect("invitation array")
+        .iter()
+        .find(|item| item["invitation_id"] == invitation_id)
+        .expect("revoked invitation should remain in history");
+    assert_eq!(revoked_invitation["status"], "revoked");
+}
+
+#[tokio::test]
+async fn invitation_acceptance_requires_authentication_and_rejects_unknown_token() {
+    let (state, database) = build_test_app_state().await;
+    let rate_limiter: Arc<dyn AuthRateLimiter> = Arc::new(AllowAllRateLimiter);
+    let client_ip_config = build_client_ip_config(&[]).expect("valid test client IP configuration");
+    let client = Client::tracked(build_rocket(
+        state,
+        rate_limiter,
+        client_ip_config,
+        database,
+    ))
+    .await
+    .expect("Could not create Rocket test client");
+
+    let missing_auth = client
+        .post("/api/v1/invitations/accept")
+        .header(ContentType::JSON)
+        .body(json!({"token": "a".repeat(64)}).to_string())
+        .dispatch()
+        .await;
+    assert_eq!(missing_auth.status(), Status::Unauthorized);
+
+    let email = format!("invitation-accept-{}@example.test", Uuid::new_v4());
+    let password = "StrongPassword123!";
+    let registration = client
+        .post("/api/v1/auth/register")
+        .remote(TEST_REMOTE)
+        .header(ContentType::JSON)
+        .body(
+            json!({
+                "user_id": Uuid::new_v4(),
+                "email": email,
+                "password": password
+            })
+            .to_string(),
+        )
+        .dispatch()
+        .await;
+    assert_eq!(registration.status(), Status::Ok);
+    let login = client
+        .post("/api/v1/auth/login")
+        .remote(TEST_REMOTE)
+        .header(ContentType::JSON)
+        .body(json!({"email": email, "password": password}).to_string())
+        .dispatch()
+        .await;
+    assert_eq!(login.status(), Status::Ok);
+    let login_body: Value = serde_json::from_str(&login.into_string().await.expect("login body"))
+        .expect("valid login JSON");
+    let token = login_body["access_token"].as_str().expect("access token");
+
+    let unknown_token = client
+        .post("/api/v1/invitations/accept")
+        .remote(TEST_REMOTE)
+        .header(Header::new("Authorization", format!("Bearer {token}")))
+        .header(ContentType::JSON)
+        .body(json!({"token": "a".repeat(64)}).to_string())
+        .dispatch()
+        .await;
+    assert_eq!(unknown_token.status(), Status::NotFound);
 }

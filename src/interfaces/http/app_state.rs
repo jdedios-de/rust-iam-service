@@ -1,6 +1,9 @@
 use std::sync::Arc;
 
-use crate::application::ports::authorization_repository::AuthorizationRepository;
+use crate::application::ports::{
+    authorization_repository::AuthorizationRepository, identity_repository::IdentityRepository,
+    role_repository::RoleRepository, tenant_directory_repository::TenantDirectoryRepository,
+};
 
 use crate::application::use_cases::{
     authenticate_identity::AuthenticateIdentity, change_password::ChangePassword,
@@ -62,6 +65,9 @@ pub type InvitationManagementUseCase = ManageInvitation<
 
 pub struct AppState {
     pub authorization_repository: Arc<dyn AuthorizationRepository>,
+    pub identity_repository: Arc<dyn IdentityRepository>,
+    pub role_repository: Arc<dyn RoleRepository>,
+    pub tenant_directory_repository: Arc<dyn TenantDirectoryRepository>,
     pub register_identity: Arc<RegistrationUseCase>,
     pub authenticate_identity: Arc<AuthenticationUseCase>,
     pub refresh_identity: Arc<RefreshUseCase>,

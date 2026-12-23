@@ -14,5 +14,6 @@ pub mod refresh_token_generator;
 pub mod refresh_token_repository;
 pub mod registration_transaction;
 pub mod role_repository;
+pub mod tenant_directory_repository;
 pub mod token_issuer;
 pub mod token_verifier;

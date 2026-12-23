@@ -528,6 +528,38 @@ http://127.0.0.1:8000
 | POST | `/api/v1/auth/logout` | Revoke a refresh token |
 | POST | `/api/v1/auth/change-password` | Change account password |
 
+### Protected tenant API
+
+Protected organization routes require both headers:
+
+```http
+Authorization: Bearer ACCESS_TOKEN
+X-Organization-ID: ORGANIZATION_UUID
+```
+
+The organization header selects the tenant context; it does not prove membership. The service reloads the identity status, membership, roles, and permissions from PostgreSQL for each request. A route path organization must match the header organization.
+
+| Method | Endpoint | Permission |
+|---|---|---|
+| GET | `/api/v1/identities/me` | `identity:read:self` |
+| GET | `/api/v1/organizations/{organization_id}/admin/identities` | `identity:read:any` |
+| GET | `/api/v1/organizations/{organization_id}/admin/identities/{identity_id}` | `identity:read:any` |
+| PATCH | `/api/v1/organizations/{organization_id}/admin/identities/{identity_id}/status` | `identity:status:update` |
+| GET | `/api/v1/organizations/{organization_id}/admin/memberships` | `membership:read` |
+| PATCH | `/api/v1/organizations/{organization_id}/admin/memberships/{identity_id}/status` | `membership:manage` |
+| POST / GET | `/api/v1/organizations/{organization_id}/admin/invitations` | `invitation:create` / `invitation:read` |
+| DELETE | `/api/v1/organizations/{organization_id}/admin/invitations/{invitation_id}` | `invitation:revoke` |
+| POST | `/api/v1/invitations/accept` | Authenticated identity; stored email must match invite |
+| GET | `/api/v1/organizations/{organization_id}/admin/roles` | `role:read` |
+
+The invitation acceptance endpoint requires a bearer token but does not require existing membership in the invited organization. It obtains the authenticated identity's email from PostgreSQL and never accepts an email address from the request. Invitation tokens are not returned by the API.
+
+Missing or invalid credentials return `401`; invalid tenant context returns `400`; missing membership or permission returns `403`; authorization and persistence failures fail closed. Role assignment, role-permission changes, and platform break-glass operations are not exposed over HTTP in v1.
+
+See [Protected API v1](docs/protected-api-v1.md) for the full contract and implemented-route status.
+
+---
+
 ### Swagger UI
 
 Interactive API documentation:

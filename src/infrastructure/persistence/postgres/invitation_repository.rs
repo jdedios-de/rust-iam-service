@@ -2,7 +2,7 @@ use async_trait::async_trait;
 use sqlx::{PgPool, Postgres, Transaction};
 
 use crate::application::ports::invitation_repository::{
-    CreateInvitation, InvitationRepository, InvitationRepositoryError,
+    CreateInvitation, InvitationRepository, InvitationRepositoryError, InvitationSummary,
 };
 use crate::domain::value_objects::{identity_id::IdentityId, organization_id::OrganizationId};
 
@@ -84,6 +84,65 @@ async fn audit(
 
 #[async_trait]
 impl InvitationRepository for PostgresInvitationRepository {
+    async fn list_for_organization(
+        &self,
+        actor_id: IdentityId,
+        organization_id: OrganizationId,
+    ) -> Result<Vec<InvitationSummary>, InvitationRepositoryError> {
+        let mut tx = self
+            .pool
+            .begin()
+            .await
+            .map_err(|_| InvitationRepositoryError::Persistence)?;
+        authorize_invitation_admin(
+            &mut tx,
+            actor_id.as_uuid(),
+            organization_id.as_uuid(),
+            "invitation:read",
+        )
+        .await?;
+
+        let rows = sqlx::query(
+            r#"SELECT id, email, status, created_at, expires_at
+               FROM invitations
+               WHERE organization_id = $1
+               ORDER BY created_at DESC, id"#,
+        )
+        .bind(organization_id.as_uuid())
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(|_| InvitationRepositoryError::Persistence)?;
+
+        use sqlx::Row;
+        let invitations = rows
+            .into_iter()
+            .map(|row| {
+                Ok(InvitationSummary {
+                    id: row
+                        .try_get("id")
+                        .map_err(|_| InvitationRepositoryError::Persistence)?,
+                    email: row
+                        .try_get("email")
+                        .map_err(|_| InvitationRepositoryError::Persistence)?,
+                    status: row
+                        .try_get("status")
+                        .map_err(|_| InvitationRepositoryError::Persistence)?,
+                    created_at: row
+                        .try_get("created_at")
+                        .map_err(|_| InvitationRepositoryError::Persistence)?,
+                    expires_at: row
+                        .try_get("expires_at")
+                        .map_err(|_| InvitationRepositoryError::Persistence)?,
+                })
+            })
+            .collect::<Result<Vec<_>, InvitationRepositoryError>>()?;
+
+        tx.commit()
+            .await
+            .map_err(|_| InvitationRepositoryError::Persistence)?;
+        Ok(invitations)
+    }
+
     async fn create(&self, invitation: CreateInvitation) -> Result<(), InvitationRepositoryError> {
         if invitation.token_hash.len() != 32 {
             return Err(InvitationRepositoryError::Persistence);

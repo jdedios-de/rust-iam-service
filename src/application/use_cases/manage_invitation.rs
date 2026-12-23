@@ -7,7 +7,7 @@ use crate::{
         auth_rate_limiter::{AuthRateLimitScope, AuthRateLimiter, AuthRateLimiterError},
         email_delivery::EmailMessage,
         invitation_repository::{
-            CreateInvitation, InvitationRepository, InvitationRepositoryError,
+            CreateInvitation, InvitationRepository, InvitationRepositoryError, InvitationSummary,
         },
         invitation_token_generator::{InvitationTokenGenerationError, InvitationTokenGenerator},
         payload_encryptor::{PayloadEncryptionError, PayloadEncryptor},
@@ -121,6 +121,17 @@ where
             .await
             .map_err(map_repository_error)?;
         Ok(invitation_id)
+    }
+
+    pub async fn list(
+        &self,
+        actor_id: IdentityId,
+        organization_id: OrganizationId,
+    ) -> Result<Vec<InvitationSummary>, ManageInvitationError> {
+        self.repository
+            .list_for_organization(actor_id, organization_id)
+            .await
+            .map_err(map_repository_error)
     }
 
     pub async fn revoke(
