@@ -394,8 +394,7 @@ pub async fn verify_token(
             )
         })?
         .filter(|identity| {
-            identity.can_authenticate()
-                && identity.user_id().as_uuid() == verified.user_id
+            identity.can_authenticate() && identity.user_id().as_uuid() == verified.user_id
         })
         .ok_or_else(|| {
             (
