@@ -109,7 +109,6 @@ pub async fn build_app(_config: AppConfig) -> Result<AppComponents, Box<dyn std:
     let change_password = Arc::new(ChangePassword::new(
         repositories.credentials,
         Argon2PasswordHasher,
-        repositories.refresh_tokens,
     ));
 
     let manage_membership = Arc::new(ManageMembership::new(
