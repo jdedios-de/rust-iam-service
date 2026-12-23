@@ -69,6 +69,28 @@ async fn platform_admin_break_glass_boundaries_are_enforced() {
         .await
         .expect("Could not run migrations in isolated test schema");
 
+    // Production SECURITY DEFINER functions pin their search_path to public.
+    // This test deliberately installs the schema into a unique isolated schema,
+    // so point its schema-local functions at that schema rather than public.
+    sqlx::query(&format!(
+        "ALTER FUNCTION {schema}.create_default_membership_and_user_role(UUID) SET search_path = {schema}, pg_temp"
+    ))
+    .execute(&pool)
+    .await
+    .expect("configure isolated registration function search path");
+    sqlx::query(&format!(
+        "ALTER FUNCTION {schema}.reactivate_membership_with_user_role(UUID, UUID, UUID) SET search_path = {schema}, pg_temp"
+    ))
+    .execute(&pool)
+    .await
+    .expect("configure isolated membership function search path");
+    sqlx::query(&format!(
+        "ALTER FUNCTION {schema}.accept_invitation_membership(UUID, BIGINT, UUID, BYTEA, TEXT) SET search_path = {schema}, pg_temp"
+    ))
+    .execute(&pool)
+    .await
+    .expect("configure isolated invitation function search path");
+
     let first_admin = register_identity(&pool, "platform-first").await;
     let second_admin = register_identity(&pool, "platform-second").await;
     let tenant_admin = register_identity(&pool, "tenant-admin").await;
