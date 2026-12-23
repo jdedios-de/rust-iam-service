@@ -1103,3 +1103,101 @@ async fn tenant_role_catalogue_requires_role_read_permission() {
         .await;
     assert_eq!(response.status(), Status::Forbidden);
 }
+
+
+#[tokio::test]
+async fn tenant_admin_can_read_only_the_selected_organization_directory() {
+    let (state, database) = build_test_app_state().await;
+    let rate_limiter: Arc<dyn AuthRateLimiter> = Arc::new(AllowAllRateLimiter);
+    let client_ip_config = build_client_ip_config(&[]).expect("valid test client IP configuration");
+    let client = Client::tracked(build_rocket(state, rate_limiter, client_ip_config, database.clone()))
+        .await
+        .expect("Could not create Rocket test client");
+
+    let user_id = Uuid::new_v4();
+    let email = format!("tenant-admin-read-{}@example.com", Uuid::new_v4());
+    let password = "StrongPassword123!";
+    let registration = client
+        .post("/api/v1/auth/register")
+        .remote(TEST_REMOTE)
+        .header(ContentType::JSON)
+        .body(json!({"user_id": user_id, "email": email, "password": password}).to_string())
+        .dispatch()
+        .await;
+    assert_eq!(registration.status(), Status::Ok);
+
+    let login = client
+        .post("/api/v1/auth/login")
+        .remote(TEST_REMOTE)
+        .header(ContentType::JSON)
+        .body(json!({"email": email, "password": password}).to_string())
+        .dispatch()
+        .await;
+    assert_eq!(login.status(), Status::Ok);
+    let login_body: Value = serde_json::from_str(
+        &login.into_string().await.expect("login response body"),
+    ).expect("valid login JSON");
+    let token = login_body["access_token"].as_str().expect("access token");
+    let identity_id: Uuid = login_body["identity_id"].as_str().expect("identity ID").parse().unwrap();
+    let organization_id: Uuid = sqlx::query_scalar(
+        "SELECT id FROM organizations WHERE code = 'default'",
+    )
+    .fetch_one(&database)
+    .await
+    .expect("default organization");
+
+    sqlx::query(
+        r#"INSERT INTO identity_roles (identity_id, organization_id, role_id)
+           SELECT $1, $2, id FROM roles WHERE code = 'ADMIN'"#,
+    )
+    .bind(identity_id)
+    .bind(organization_id)
+    .execute(&database)
+    .await
+    .expect("grant tenant ADMIN role for route test");
+
+    let auth_header = Header::new("Authorization", format!("Bearer {token}"));
+    let org_header = Header::new("X-Organization-ID", organization_id.to_string());
+
+    let identities = client
+        .get(format!("/api/v1/organizations/{organization_id}/admin/identities"))
+        .header(auth_header.clone())
+        .header(org_header.clone())
+        .dispatch()
+        .await;
+    assert_eq!(identities.status(), Status::Ok);
+    let identities_body: Value = serde_json::from_str(
+        &identities.into_string().await.expect("identity list body"),
+    ).expect("valid identity list JSON");
+    assert!(identities_body["identities"].as_array().unwrap().iter()
+        .any(|item| item["identity_id"] == identity_id.to_string()));
+
+    let detail = client
+        .get(format!("/api/v1/organizations/{organization_id}/admin/identities/{identity_id}"))
+        .header(auth_header.clone())
+        .header(org_header.clone())
+        .dispatch()
+        .await;
+    assert_eq!(detail.status(), Status::Ok);
+
+    let memberships = client
+        .get(format!("/api/v1/organizations/{organization_id}/admin/memberships"))
+        .header(auth_header.clone())
+        .header(org_header.clone())
+        .dispatch()
+        .await;
+    assert_eq!(memberships.status(), Status::Ok);
+
+    let roles = client
+        .get(format!("/api/v1/organizations/{organization_id}/admin/roles"))
+        .header(auth_header)
+        .header(org_header)
+        .dispatch()
+        .await;
+    assert_eq!(roles.status(), Status::Ok);
+    let roles_body: Value = serde_json::from_str(
+        &roles.into_string().await.expect("role list body"),
+    ).expect("valid role list JSON");
+    assert!(roles_body["roles"].as_array().unwrap().iter()
+        .any(|role| role["code"] == "ADMIN"));
+}
