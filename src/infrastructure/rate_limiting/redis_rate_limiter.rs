@@ -33,6 +33,7 @@ impl RedisRateLimiter {
         let scope = match scope {
             AuthRateLimitScope::Login => "login",
             AuthRateLimitScope::Registration => "registration",
+            AuthRateLimitScope::InvitationAcceptance => "invitation-acceptance",
         };
         format!("rust-iam:rate-limit:{scope}:{client_ip}")
     }
