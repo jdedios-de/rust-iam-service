@@ -240,8 +240,14 @@ async fn redis_invitation_subject_limits_are_atomic_and_independent() {
     );
 
     let organization_subject = format!("organization:{}", uuid::Uuid::new_v4());
+    for attempt in 1..=100 {
+        assert!(
+            limiter.check_subject(AuthRateLimitScope::InvitationCreation, &organization_subject, 100, Duration::from_secs(3600)).await.unwrap(),
+            "organization invitation request {attempt} should be allowed"
+        );
+    }
     assert!(
-        limiter.check_subject(AuthRateLimitScope::InvitationCreation, &organization_subject, 100, Duration::from_secs(3600)).await.unwrap(),
-        "a separate organization must have an independent quota key"
+        !limiter.check_subject(AuthRateLimitScope::InvitationCreation, &organization_subject, 100, Duration::from_secs(3600)).await.unwrap(),
+        "the 101st organization invitation request should be blocked"
     );
 }
