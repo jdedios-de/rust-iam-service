@@ -152,6 +152,53 @@ impl RefreshTokenRepository for PostgresRefreshTokenRepository {
         Ok(())
     }
 
+    async fn save_if_identity_version(
+        &self,
+        token: &RefreshToken,
+        expected_auth_version: i64,
+    ) -> Result<(), RefreshTokenRepositoryError> {
+        let mut tx = self
+            .pool
+            .begin()
+            .await
+            .map_err(|_| RefreshTokenRepositoryError::Persistence)?;
+
+        let current_version: Option<i64> = sqlx::query_scalar(
+            "SELECT auth_version FROM identities WHERE id = $1 AND status = 'active' FOR SHARE",
+        )
+        .bind(token.identity_id().as_uuid())
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(|_| RefreshTokenRepositoryError::Persistence)?;
+
+        if current_version != Some(expected_auth_version) {
+            return Err(RefreshTokenRepositoryError::InvalidToken);
+        }
+
+        sqlx::query(
+            r#"
+            INSERT INTO refresh_tokens
+                (id, identity_id, token_hash, family_id, expires_at, created_at)
+            VALUES ($1, $2, $3, $4, $5, $6)
+            "#,
+        )
+        .bind(token.id())
+        .bind(token.identity_id().as_uuid())
+        .bind(token.token_hash())
+        .bind(token.family_id())
+        .bind(token.expires_at())
+        .bind(token.created_at())
+        .execute(&mut *tx)
+        .await
+        .map_err(|_| RefreshTokenRepositoryError::Persistence)?;
+
+        tx.commit()
+            .await
+            .map_err(|_| RefreshTokenRepositoryError::Persistence)?;
+
+        Ok(())
+    }
+
     async fn rotate(
         &self,
         old_token_hash: &[u8],
