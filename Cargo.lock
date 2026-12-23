@@ -1157,6 +1157,7 @@ dependencies = [
  "js-sys",
  "pem",
  "ring",
+ "rustls",
  "serde",
  "serde_json",
  "simple_asn1",
@@ -2090,6 +2091,7 @@ name = "rust-iam-service"
 version = "0.1.0"
 dependencies = [
  "argon2",
+ "base64",
  "async-trait",
  "chrono",
  "dotenvy",
@@ -2114,6 +2116,7 @@ dependencies = [
  "tracing-subscriber",
  "utoipa",
  "utoipa-swagger-ui",
+ "webpki-roots",
  "uuid",
 ]
 
