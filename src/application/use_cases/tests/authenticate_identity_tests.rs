@@ -127,7 +127,7 @@ impl PasswordHasher for FakeAuthenticationHasher {
 struct FakeTokenIssuer;
 
 impl TokenIssuer for FakeTokenIssuer {
-    fn issue(&self, _identity_id: Uuid, _user_id: Uuid) -> Result<String, TokenIssuerError> {
+    fn issue(&self, _identity_id: Uuid, _user_id: Uuid, _auth_version: i64) -> Result<String, TokenIssuerError> {
         Ok("fake-access-token".to_string())
     }
 }
