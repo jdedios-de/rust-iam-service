@@ -1,9 +1,4 @@
-use rocket::{
-    State,
-    http::Status,
-    patch,
-    serde::json::Json,
-};
+use rocket::{State, http::Status, patch, serde::json::Json};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use uuid::Uuid;
@@ -15,11 +10,13 @@ use crate::{
     },
     domain::{
         entities::membership::MembershipStatus,
-        value_objects::{identity_id::IdentityId, identity_status::IdentityStatus, organization_id::OrganizationId},
+        value_objects::{
+            identity_id::IdentityId, identity_status::IdentityStatus,
+            organization_id::OrganizationId,
+        },
     },
     interfaces::http::{
-        app_state::AppState,
-        authorization::TenantAuthorization,
+        app_state::AppState, authorization::TenantAuthorization,
         observability::RequestTraceSpan,
     },
 };
@@ -66,11 +63,21 @@ fn map_error(error: ManageMembershipError) -> (Status, Json<AdministrationError>
         ManageMembershipError::InvalidReason | ManageMembershipError::InvalidTransition => {
             (Status::BadRequest, "Invalid status change request")
         }
-        ManageMembershipError::NotFound => (Status::NotFound, "Identity or membership not found"),
+        ManageMembershipError::NotFound => {
+            (Status::NotFound, "Identity or membership not found")
+        }
         ManageMembershipError::Forbidden => (Status::Forbidden, "Operation is not permitted"),
-        ManageMembershipError::Unavailable => (Status::ServiceUnavailable, "Administration service unavailable"),
+        ManageMembershipError::Unavailable => (
+            Status::ServiceUnavailable,
+            "Administration service unavailable",
+        ),
     };
-    (status, Json(AdministrationError { error: message.to_owned() }))
+    (
+        status,
+        Json(AdministrationError {
+            error: message.to_owned(),
+        }),
+    )
 }
 
 #[utoipa::path(
@@ -78,8 +85,8 @@ fn map_error(error: ManageMembershipError) -> (Status, Json<AdministrationError>
     path = "/api/v1/organizations/{organization_id}/admin/identities/{identity_id}/status",
     tag = "Tenant administration",
     params(
-        (organization_id = Uuid, Path, description = "Organization context"),
-        (identity_id = Uuid, Path, description = "Identity to update")
+        ("organization_id" = Uuid, Path, description = "Organization context"),
+        ("identity_id" = Uuid, Path, description = "Identity to update")
     ),
     request_body = IdentityStatusUpdateRequest,
     security(("bearer_auth" = [])),
@@ -103,23 +110,44 @@ pub async fn update_identity_status(
 ) -> Result<Status, (Status, Json<AdministrationError>)> {
     let organization_id = OrganizationId::new(organization_id);
     if authorization.principal().organization_id() != organization_id {
-        return Err((Status::Forbidden, Json(AdministrationError { error: "Organization context mismatch".to_owned() })));
+        return Err((
+            Status::Forbidden,
+            Json(AdministrationError {
+                error: "Organization context mismatch".to_owned(),
+            }),
+        ));
     }
-    authorization.require(crate::domain::value_objects::authorization::PermissionCode::IdentityStatusUpdate)
-        .map_err(|status| (status, Json(AdministrationError { error: "Operation is not permitted".to_owned() })))?;
-    let new_status = identity_status(&request.status).ok_or_else(|| (
-        Status::BadRequest,
-        Json(AdministrationError { error: "Unsupported identity status".to_owned() }),
-    ))?;
-    state.manage_membership.change_identity_status(IdentityStatusChange {
-        actor_id: authorization.principal().identity_id(),
-        target_id: IdentityId::new(identity_id),
-        organization_id,
-        new_status,
-        reason: request.reason.clone(),
-        request_id: Some(trace.request_id.clone()),
-        client_ip: None,
-    }).await.map_err(map_error)?;
+    authorization
+        .require(crate::domain::value_objects::authorization::PermissionCode::IdentityStatusUpdate)
+        .map_err(|status| {
+            (
+                status,
+                Json(AdministrationError {
+                    error: "Operation is not permitted".to_owned(),
+                }),
+            )
+        })?;
+    let new_status = identity_status(&request.status).ok_or_else(|| {
+        (
+            Status::BadRequest,
+            Json(AdministrationError {
+                error: "Unsupported identity status".to_owned(),
+            }),
+        )
+    })?;
+    state
+        .manage_membership
+        .change_identity_status(IdentityStatusChange {
+            actor_id: authorization.principal().identity_id(),
+            target_id: IdentityId::new(identity_id),
+            organization_id,
+            new_status,
+            reason: request.reason.clone(),
+            request_id: Some(trace.request_id.clone()),
+            client_ip: None,
+        })
+        .await
+        .map_err(map_error)?;
     Ok(Status::NoContent)
 }
 
@@ -128,8 +156,8 @@ pub async fn update_identity_status(
     path = "/api/v1/organizations/{organization_id}/admin/memberships/{identity_id}/status",
     tag = "Tenant administration",
     params(
-        (organization_id = Uuid, Path, description = "Organization context"),
-        (identity_id = Uuid, Path, description = "Member identity")
+        ("organization_id" = Uuid, Path, description = "Organization context"),
+        ("identity_id" = Uuid, Path, description = "Member identity")
     ),
     request_body = MembershipStatusUpdateRequest,
     security(("bearer_auth" = [])),
@@ -153,22 +181,43 @@ pub async fn update_membership_status(
 ) -> Result<Status, (Status, Json<AdministrationError>)> {
     let organization_id = OrganizationId::new(organization_id);
     if authorization.principal().organization_id() != organization_id {
-        return Err((Status::Forbidden, Json(AdministrationError { error: "Organization context mismatch".to_owned() })));
+        return Err((
+            Status::Forbidden,
+            Json(AdministrationError {
+                error: "Organization context mismatch".to_owned(),
+            }),
+        ));
     }
-    authorization.require(crate::domain::value_objects::authorization::PermissionCode::MembershipManage)
-        .map_err(|status| (status, Json(AdministrationError { error: "Operation is not permitted".to_owned() })))?;
-    let new_status = membership_status(&request.status).ok_or_else(|| (
-        Status::BadRequest,
-        Json(AdministrationError { error: "Unsupported membership status".to_owned() }),
-    ))?;
-    state.manage_membership.change_membership_status(MembershipStatusChange {
-        actor_id: authorization.principal().identity_id(),
-        target_id: IdentityId::new(identity_id),
-        organization_id,
-        new_status,
-        reason: request.reason.clone(),
-        request_id: Some(trace.request_id.clone()),
-        client_ip: None,
-    }).await.map_err(map_error)?;
+    authorization
+        .require(crate::domain::value_objects::authorization::PermissionCode::MembershipManage)
+        .map_err(|status| {
+            (
+                status,
+                Json(AdministrationError {
+                    error: "Operation is not permitted".to_owned(),
+                }),
+            )
+        })?;
+    let new_status = membership_status(&request.status).ok_or_else(|| {
+        (
+            Status::BadRequest,
+            Json(AdministrationError {
+                error: "Unsupported membership status".to_owned(),
+            }),
+        )
+    })?;
+    state
+        .manage_membership
+        .change_membership_status(MembershipStatusChange {
+            actor_id: authorization.principal().identity_id(),
+            target_id: IdentityId::new(identity_id),
+            organization_id,
+            new_status,
+            reason: request.reason.clone(),
+            request_id: Some(trace.request_id.clone()),
+            client_ip: None,
+        })
+        .await
+        .map_err(map_error)?;
     Ok(Status::NoContent)
 }
