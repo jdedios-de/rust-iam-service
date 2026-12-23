@@ -19,7 +19,6 @@ This document describes the first HTTP surface for tenant-aware authorization. A
 | Method | Path | Required permission / authority |
 |---|---|---|
 | GET | `/api/v1/identities/me` | `identity:read:self` |
-| PATCH | `/api/v1/identities/me` | `identity:update:self`; only explicitly approved profile fields |
 | GET | `/api/v1/organizations/{organization_id}/admin/identities` | `identity:read:any` |
 | GET | `/api/v1/organizations/{organization_id}/admin/identities/{identity_id}` | `identity:read:any` |
 | PATCH | `/api/v1/organizations/{organization_id}/admin/identities/{identity_id}/status` | `identity:status:update` |
