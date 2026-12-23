@@ -1,6 +1,6 @@
 use std::{
     io::{Read, Write},
-    net::TcpStream,
+    net::{TcpStream, ToSocketAddrs},
     sync::Arc,
     time::Duration,
 };
@@ -67,9 +67,10 @@ impl BrevoSmtpEmailDelivery {
         }
 
         let address = format!("{}:{}", self.host, self.port);
-        let socket = TcpStream::connect(address).map_err(|_| EmailDeliveryError::Transient)?;
+        let socket_address = address.to_socket_addrs().map_err(|_| EmailDeliveryError::Transient)?.next().ok_or(EmailDeliveryError::Transient)?;
+        let socket = TcpStream::connect_timeout(&socket_address, Duration::from_secs(5)).map_err(|_| EmailDeliveryError::Transient)?;
         socket
-            .set_read_timeout(Some(Duration::from_secs(20)))
+            .set_read_timeout(Some(Duration::from_secs(3)))
             .map_err(|_| EmailDeliveryError::Transient)?;
         socket
             .set_write_timeout(Some(Duration::from_secs(20)))
