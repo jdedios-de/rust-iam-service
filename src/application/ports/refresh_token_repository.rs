@@ -32,14 +32,14 @@ pub trait RefreshTokenRepository: Send + Sync {
     /// Save a login session only if the identity still has the version used
     /// when its password was verified. Implementations should serialize this
     /// check with password changes and identity status transitions.
+    /// Save a login session only if the identity still has the version used
+    /// when its password was verified. Implementations must serialize this
+    /// check with password changes and identity status transitions.
     async fn save_if_identity_version(
         &self,
         token: &RefreshToken,
         expected_auth_version: i64,
-    ) -> Result<(), RefreshTokenRepositoryError> {
-        let _ = expected_auth_version;
-        self.save(token).await
-    }
+    ) -> Result<(), RefreshTokenRepositoryError>;
 
     async fn rotate(
         &self,
