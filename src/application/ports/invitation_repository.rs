@@ -17,6 +17,7 @@ pub enum InvitationRepositoryError {
 }
 
 pub struct CreateInvitation {
+    pub id: uuid::Uuid,
     pub actor_id: IdentityId,
     pub organization_id: OrganizationId,
     pub email: String,
