@@ -184,8 +184,8 @@ async fn invitation_and_outbox_are_atomic() {
     if pending_count <= 499 {
         assert_ne!(result_a.is_ok(), result_b.is_ok(), "only one concurrent invitation may consume the final organization quota slot");
         assert!(
-            matches!(result_a, Err(InvitationRepositoryError::QuotaExceeded))
-                || matches!(result_b, Err(InvitationRepositoryError::QuotaExceeded)),
+            matches!(result_a.as_ref(), Err(InvitationRepositoryError::QuotaExceeded))
+                || matches!(result_b.as_ref(), Err(InvitationRepositoryError::QuotaExceeded)),
             "the competing request must be rejected by the quota"
         );
     } else {
