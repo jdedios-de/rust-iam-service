@@ -26,7 +26,7 @@ Generate an encryption key:
 
 Store the key and SMTP credentials in a deployment secret manager or protected environment configuration. Do not commit them to source control or expose them in CI logs. Local Compose configuration reads these values from the ignored .env file.
 
-The URL base must use HTTPS. HTTP is accepted only for localhost development. The SMTP adapter currently requires implicit TLS on port 465. If any SMTP setting is supplied, all SMTP settings must be supplied. The encryption key and invitation URL base are required when SMTP delivery is enabled.
+The URL base must use HTTPS. HTTP is accepted only when the URL authority's host is exactly `localhost` (an optional port is allowed); lookalike hosts such as `localhost.attacker.example`, user-info authorities, and malformed hosts are rejected. This exception is intended only for local development. The SMTP adapter currently requires implicit TLS on port 465. If any SMTP setting is supplied, all SMTP settings must be supplied. The encryption key and invitation URL base are required when SMTP delivery is enabled.
 
 ## Delivery lifecycle
 
