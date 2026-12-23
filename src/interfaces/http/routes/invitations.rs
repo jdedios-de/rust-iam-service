@@ -64,11 +64,16 @@ pub struct InvitationApiError {
 
 pub struct AuthenticatedIdentity {
     identity_id: IdentityId,
+    auth_version: i64,
 }
 
 impl AuthenticatedIdentity {
     pub fn identity_id(&self) -> IdentityId {
         self.identity_id
+    }
+
+    pub fn auth_version(&self) -> i64 {
+        self.auth_version
     }
 }
 
@@ -100,7 +105,7 @@ impl<'r> FromRequest<'r> for AuthenticatedIdentity {
                     && identity.user_id().as_uuid() == verified.user_id
                     && identity.auth_version() == verified.auth_version =>
             {
-                Outcome::Success(Self { identity_id })
+                Outcome::Success(Self { identity_id, auth_version: verified.auth_version })
             }
             Ok(Some(_)) | Ok(None) => Outcome::Error((Status::Unauthorized, ())),
             Err(_) => Outcome::Error((Status::ServiceUnavailable, ())),
@@ -388,7 +393,7 @@ pub async fn revoke_invitation(
 )]
 #[post("/accept", format = "json", data = "<request>")]
 pub async fn accept_invitation(
-    identity: AuthenticatedIdentity,
+    authenticated: AuthenticatedIdentity,
     client_ip: ClientIp,
     state: &State<AppState>,
     trace: RequestTraceSpan,
@@ -396,7 +401,7 @@ pub async fn accept_invitation(
 ) -> Result<Json<InvitationAcceptedResponse>, (Status, Json<InvitationApiError>)> {
     let identity = state
         .identity_repository
-        .find_by_id(&identity.identity_id())
+        .find_by_id(&authenticated.identity_id())
         .await
         .map_err(|_| {
             (
@@ -419,6 +424,7 @@ pub async fn accept_invitation(
             identity.id(),
             identity.email().as_str(),
             &request.token,
+            authenticated.auth_version(),
             client_ip.ip(),
             Some(trace.request_id.clone()),
         )
