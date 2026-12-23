@@ -105,7 +105,7 @@ impl<'r> FromRequest<'r> for TenantAuthorization {
         let repository: &dyn AuthorizationRepository = state.authorization_repository.as_ref();
 
         match repository
-            .load_tenant_principal(&identity_id, &organization_id)
+            .load_tenant_principal(&identity_id, &organization_id, verified.auth_version)
             .await
         {
             Ok(Some(principal)) => Outcome::Success(Self { principal }),
