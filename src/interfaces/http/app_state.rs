@@ -1,10 +1,14 @@
 use std::sync::Arc;
 
-use crate::application::ports::authorization_repository::AuthorizationRepository;
+use crate::application::ports::{
+    auth_rate_limiter::AuthRateLimiter,
+    authorization_repository::AuthorizationRepository,
+};
 
 use crate::application::use_cases::{
     authenticate_identity::AuthenticateIdentity, change_password::ChangePassword,
     logout_identity::LogoutIdentity, manage_membership::ManageMembership,
+    manage_invitation::ManageInvitation,
     refresh_identity::RefreshIdentity, register_identity::RegisterIdentity,
 };
 
@@ -12,6 +16,7 @@ use crate::infrastructure::{
     audit_log::AuditLogger,
     persistence::postgres::{
         identity_repository::PostgresIdentityRepository,
+        invitation_repository::PostgresInvitationRepository,
         membership_administration_repository::PostgresMembershipAdministrationRepository,
         password_credential_repository::PostgresPasswordCredentialRepository,
         refresh_token_repository::PostgresRefreshTokenRepository,
@@ -20,6 +25,8 @@ use crate::infrastructure::{
     security::{
         argon2_password_hasher::Argon2PasswordHasher, jwt_token_issuer::JwtTokenIssuer,
         jwt_token_verifier::JwtTokenVerifier, refresh_token_generator::SecureRefreshTokenGenerator,
+        invitation_token_generator::SecureInvitationTokenGenerator,
+        invitation_payload_cipher::InvitationPayloadCipher,
     },
 };
 
@@ -49,6 +56,12 @@ pub type ChangePasswordUseCase = ChangePassword<
 >;
 pub type MembershipAdministrationUseCase =
     ManageMembership<PostgresMembershipAdministrationRepository>;
+pub type InvitationManagementUseCase = ManageInvitation<
+    PostgresInvitationRepository,
+    SecureInvitationTokenGenerator,
+    dyn AuthRateLimiter,
+    InvitationPayloadCipher,
+>;
 
 pub struct AppState {
     pub authorization_repository: Arc<dyn AuthorizationRepository>,
@@ -59,5 +72,6 @@ pub struct AppState {
     pub token_verifier: Arc<TokenVerificationService>,
     pub change_password: Arc<ChangePasswordUseCase>,
     pub manage_membership: Arc<MembershipAdministrationUseCase>,
+    pub manage_invitation: Option<Arc<InvitationManagementUseCase>>,
     pub audit_logger: Arc<AuditLogger>,
 }
