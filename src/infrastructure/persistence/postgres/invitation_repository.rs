@@ -63,7 +63,7 @@ async fn audit(
     request_id: Option<String>,
 ) -> Result<(), InvitationRepositoryError> {
     sqlx::query_scalar::<_, uuid::Uuid>(
-        "SELECT append_security_audit_event($1, $2, $3, $4, NULL, $5)",
+        "SELECT append_security_audit_event($1, $2, $3, $4, NULL::inet, $5)",
     )
     .bind(event_type)
     .bind(actor_id)
