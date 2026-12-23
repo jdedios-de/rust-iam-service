@@ -8,6 +8,7 @@ pub enum AuthRateLimitScope {
     Registration,
     PasswordChange,
     InvitationAcceptance,
+    InvitationCreation,
 }
 
 #[derive(Debug, Error)]
