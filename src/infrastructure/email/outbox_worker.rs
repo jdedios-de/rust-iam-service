@@ -9,7 +9,8 @@ use crate::application::ports::{
     payload_encryptor::PayloadEncryptor,
 };
 
-const LOCK_SECONDS: i64 = 300;
+const LOCK_SECONDS: i64 = 180;
+const LEASE_RENEW_SECONDS: u64 = 30;
 const MAX_BACKOFF_SECONDS: i64 = 3600;
 
 pub struct EmailOutboxWorker<D, C> {
@@ -29,6 +30,7 @@ struct ClaimedMessage {
     encrypted_payload: Option<Vec<u8>>,
     attempt_count: i32,
     invitation_active: bool,
+    claim_token: uuid::Uuid,
 }
 
 impl<D, C> EmailOutboxWorker<D, C>
@@ -136,7 +138,7 @@ where
     }
 
     async fn process_one(&self) -> Result<bool, OutboxWorkerError> {
-        let claimed = sqlx::query_as::<_, (uuid::Uuid, Option<Vec<u8>>, i32, bool)>(
+        let claimed = sqlx::query_as::<_, (uuid::Uuid, Option<Vec<u8>>, i32, bool, uuid::Uuid)>(
             r#"
             WITH candidate AS (
                 SELECT o.id
@@ -151,6 +153,7 @@ where
                SET status = 'processing',
                    attempt_count = o.attempt_count + 1,
                    locked_until = NOW() + make_interval(secs => $1::double precision),
+                   lock_token = gen_random_uuid(),
                    updated_at = NOW()
               FROM candidate c
              WHERE o.id = c.id
@@ -160,7 +163,7 @@ where
                     WHERE i.id = o.invitation_id
                       AND i.status = 'pending'
                       AND i.expires_at > NOW()
-                )
+                ), o.lock_token
             "#,
         )
         .bind(LOCK_SECONDS)
@@ -168,7 +171,8 @@ where
         .await
         .map_err(|_| OutboxWorkerError::Persistence)?;
 
-        let Some((id, encrypted_payload, attempt_count, invitation_active)) = claimed else {
+        let Some((id, encrypted_payload, attempt_count, invitation_active, claim_token)) = claimed
+        else {
             return Ok(false);
         };
         let claimed = ClaimedMessage {
@@ -176,21 +180,23 @@ where
             encrypted_payload,
             attempt_count,
             invitation_active,
+            claim_token,
         };
 
         if !claimed.invitation_active {
-            self.mark_failed(claimed.id, "invitation_inactive").await?;
+            self.mark_failed(claimed.id, claimed.claim_token, "invitation_inactive")
+                .await?;
             return Ok(true);
         }
-
         let Some(ciphertext) = claimed.encrypted_payload else {
-            self.mark_failed(claimed.id, "payload_missing").await?;
+            self.mark_failed(claimed.id, claimed.claim_token, "payload_missing")
+                .await?;
             return Ok(true);
         };
         let plaintext = match self.cipher.decrypt(&ciphertext).await {
             Ok(value) => value,
             Err(_) => {
-                self.mark_failed(claimed.id, "payload_decryption_failed")
+                self.mark_failed(claimed.id, claimed.claim_token, "payload_decryption_failed")
                     .await?;
                 return Ok(true);
             }
@@ -198,59 +204,146 @@ where
         let message: EmailMessage = match serde_json::from_slice(&plaintext) {
             Ok(value) => value,
             Err(_) => {
-                self.mark_failed(claimed.id, "payload_invalid").await?;
+                self.mark_failed(claimed.id, claimed.claim_token, "payload_invalid")
+                    .await?;
                 return Ok(true);
             }
         };
-        // Do not log the message, recipient, body, or invitation token.
-        match self.delivery.send(message).await {
+
+        // Renew and validate ownership immediately before delivery. If this
+        // worker's lease expired or another worker reclaimed the row, do not send.
+        let claim_valid: Option<bool> = sqlx::query_scalar(
+            "UPDATE email_outbox SET locked_until = NOW() + make_interval(secs => $3::double precision), updated_at = NOW() WHERE id = $1 AND status = 'processing' AND lock_token = $2 AND locked_until > NOW() RETURNING TRUE",
+        )
+        .bind(claimed.id)
+        .bind(claimed.claim_token)
+        .bind(LOCK_SECONDS)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(|_| OutboxWorkerError::Persistence)?;
+        if claim_valid != Some(true) {
+            return Ok(true);
+        }
+
+        // This last database check narrows the revocation race immediately
+        // before SMTP. Acceptance independently rejects revoked/expired tokens.
+        let invitation_active: bool = sqlx::query_scalar(
+            r#"SELECT EXISTS (
+                SELECT 1
+                FROM email_outbox o
+                JOIN invitations i ON i.id = o.invitation_id
+                WHERE o.id = $1 AND o.status = 'processing'
+                  AND o.lock_token = $2 AND o.locked_until > NOW()
+                  AND i.status = 'pending' AND i.expires_at > NOW()
+            )"#,
+        )
+        .bind(claimed.id)
+        .bind(claimed.claim_token)
+        .fetch_one(&self.pool)
+        .await
+        .map_err(|_| OutboxWorkerError::Persistence)?;
+        if !invitation_active {
+            self.mark_failed(claimed.id, claimed.claim_token, "invitation_inactive")
+                .await?;
+            return Ok(true);
+        }
+
+        let heartbeat = self.start_lease_heartbeat(claimed.id, claimed.claim_token);
+        // SMTP DNS, connect, individual socket operations, and the complete
+        // socket session are bounded by the SMTP adapter.
+        let delivery_result = self.delivery.send(message).await;
+        heartbeat.abort();
+
+        match delivery_result {
             Ok(()) => {
-                self.mark_sent(claimed.id).await?;
-                crate::interfaces::http::metrics::record_email_outbox_delivery("success");
+                if self.mark_sent(claimed.id, claimed.claim_token).await? {
+                    crate::interfaces::http::metrics::record_email_outbox_delivery("success");
+                } else {
+                    warn!(outbox_id = %claimed.id, "outbox claim was lost before marking delivery sent");
+                }
             }
             Err(EmailDeliveryError::Permanent) => {
-                self.mark_failed(claimed.id, "provider_permanent_rejection")
-                    .await?;
+                self.mark_failed(
+                    claimed.id,
+                    claimed.claim_token,
+                    "provider_permanent_rejection",
+                )
+                .await?;
                 crate::interfaces::http::metrics::record_email_outbox_delivery("permanent_failure");
             }
             Err(EmailDeliveryError::Transient) => {
                 if claimed.attempt_count >= self.max_attempts {
-                    self.mark_failed(claimed.id, "max_attempts_exceeded")
+                    self.mark_failed(claimed.id, claimed.claim_token, "max_attempts_exceeded")
                         .await?;
                     crate::interfaces::http::metrics::record_email_outbox_delivery(
                         "transient_failure",
                     );
                 } else {
                     let delay = retry_delay_seconds(claimed.attempt_count);
-                    sqlx::query(
+                    let result = sqlx::query(
                         r#"
                         UPDATE email_outbox
                            SET status = 'pending',
                                next_attempt_at = NOW() + make_interval(secs => $2::double precision),
                                locked_until = NULL,
+                               lock_token = NULL,
                                last_error_code = $3,
                                updated_at = NOW()
-                         WHERE id = $1 AND status = 'processing'
+                         WHERE id = $1 AND status = 'processing' AND lock_token = $4
                         "#,
                     )
                     .bind(claimed.id)
                     .bind(delay)
                     .bind("provider_transient_failure")
+                    .bind(claimed.claim_token)
                     .execute(&self.pool)
                     .await
                     .map_err(|_| OutboxWorkerError::Persistence)?;
-                    crate::interfaces::http::metrics::record_email_outbox_delivery(
-                        "transient_failure",
-                    );
-                    warn!(outbox_id = %claimed.id, attempt = claimed.attempt_count, "email delivery will be retried");
+                    if result.rows_affected() == 1 {
+                        crate::interfaces::http::metrics::record_email_outbox_delivery(
+                            "transient_failure",
+                        );
+                        warn!(outbox_id = %claimed.id, attempt = claimed.attempt_count, "email delivery will be retried");
+                    }
                 }
             }
         }
         Ok(true)
     }
 
-    async fn mark_sent(&self, id: uuid::Uuid) -> Result<(), OutboxWorkerError> {
-        sqlx::query(
+    fn start_lease_heartbeat(
+        &self,
+        id: uuid::Uuid,
+        claim_token: uuid::Uuid,
+    ) -> tokio::task::JoinHandle<()> {
+        let pool = self.pool.clone();
+        tokio::spawn(async move {
+            let mut interval = tokio::time::interval(Duration::from_secs(LEASE_RENEW_SECONDS));
+            interval.tick().await;
+            loop {
+                interval.tick().await;
+                let result = sqlx::query(
+                    "UPDATE email_outbox SET locked_until = NOW() + make_interval(secs => $3::double precision), updated_at = NOW() WHERE id = $1 AND status = 'processing' AND lock_token = $2",
+                )
+                .bind(id)
+                .bind(claim_token)
+                .bind(LOCK_SECONDS)
+                .execute(&pool)
+                .await;
+                match result {
+                    Ok(result) if result.rows_affected() == 1 => {}
+                    _ => break,
+                }
+            }
+        })
+    }
+
+    async fn mark_sent(
+        &self,
+        id: uuid::Uuid,
+        claim_token: uuid::Uuid,
+    ) -> Result<bool, OutboxWorkerError> {
+        let result = sqlx::query(
             r#"
             UPDATE email_outbox
                SET status = 'sent',
@@ -258,40 +351,46 @@ where
                    payload_erased_at = NOW(),
                    sent_at = NOW(),
                    locked_until = NULL,
+                   lock_token = NULL,
                    last_error_code = NULL,
                    updated_at = NOW()
-             WHERE id = $1 AND status = 'processing'
+             WHERE id = $1 AND status = 'processing' AND lock_token = $2
             "#,
         )
         .bind(id)
+        .bind(claim_token)
         .execute(&self.pool)
         .await
         .map_err(|_| OutboxWorkerError::Persistence)?;
-        Ok(())
+        Ok(result.rows_affected() == 1)
     }
 
     async fn mark_failed(
         &self,
         id: uuid::Uuid,
+        claim_token: uuid::Uuid,
         code: &'static str,
-    ) -> Result<(), OutboxWorkerError> {
-        sqlx::query(
+    ) -> Result<bool, OutboxWorkerError> {
+        let result = sqlx::query(
             r#"
             UPDATE email_outbox
                SET status = 'failed',
                    locked_until = NULL,
+                   lock_token = NULL,
                    last_error_code = $2,
-                   payload_erased_at = CASE WHEN encrypted_payload IS NULL THEN NOW() ELSE payload_erased_at END,
+                   encrypted_payload = CASE WHEN $2 = 'invitation_inactive' THEN NULL ELSE encrypted_payload END,
+                   payload_erased_at = CASE WHEN $2 = 'invitation_inactive' OR encrypted_payload IS NULL THEN NOW() ELSE payload_erased_at END,
                    updated_at = NOW()
-             WHERE id = $1 AND status = 'processing'
+             WHERE id = $1 AND status = 'processing' AND lock_token = $3
             "#,
         )
         .bind(id)
         .bind(code)
+        .bind(claim_token)
         .execute(&self.pool)
         .await
         .map_err(|_| OutboxWorkerError::Persistence)?;
-        Ok(())
+        Ok(result.rows_affected() == 1)
     }
 }
 

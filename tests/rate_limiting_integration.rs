@@ -5,6 +5,7 @@ const TEST_REMOTE: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST),
 use std::{
     collections::HashMap,
     sync::{Arc, Mutex},
+    time::Duration,
 };
 
 use async_trait::async_trait;
@@ -20,6 +21,7 @@ use rust_iam_service::{
     },
 };
 
+use rust_iam_service::infrastructure::rate_limiting::redis_rate_limiter::RedisRateLimiter;
 use rust_iam_service::interfaces::http::client_ip::build_client_ip_config;
 
 struct TestRateLimiter {
@@ -46,6 +48,7 @@ impl AuthRateLimiter for TestRateLimiter {
             AuthRateLimitScope::Registration => "registration",
             AuthRateLimitScope::PasswordChange => "password_change",
             AuthRateLimitScope::InvitationAcceptance => "invitation_acceptance",
+            AuthRateLimitScope::InvitationCreation => "invitation_creation",
         };
 
         let mut requests = self.requests.lock().unwrap();
@@ -216,5 +219,69 @@ async fn password_change_rate_limit_blocks_sixth_request() {
         response.status(),
         Status::TooManyRequests,
         "The sixth password-change request should be rate-limited"
+    );
+}
+
+#[tokio::test]
+async fn redis_invitation_subject_limits_are_atomic_and_independent() {
+    dotenvy::from_filename(".env.test").ok();
+    let redis_url = std::env::var("REDIS_URL").expect("REDIS_URL must be configured");
+    let limiter = RedisRateLimiter::new(&redis_url)
+        .await
+        .expect("Redis must be available");
+    let actor_subject = format!("actor:{}", uuid::Uuid::new_v4());
+    for attempt in 1..=10 {
+        assert!(
+            limiter
+                .check_subject(
+                    AuthRateLimitScope::InvitationCreation,
+                    &actor_subject,
+                    10,
+                    Duration::from_secs(3600)
+                )
+                .await
+                .unwrap(),
+            "actor invitation request {attempt} should be allowed"
+        );
+    }
+    assert!(
+        !limiter
+            .check_subject(
+                AuthRateLimitScope::InvitationCreation,
+                &actor_subject,
+                10,
+                Duration::from_secs(3600)
+            )
+            .await
+            .unwrap(),
+        "the eleventh actor invitation request should be blocked"
+    );
+
+    let organization_subject = format!("organization:{}", uuid::Uuid::new_v4());
+    for attempt in 1..=100 {
+        assert!(
+            limiter
+                .check_subject(
+                    AuthRateLimitScope::InvitationCreation,
+                    &organization_subject,
+                    100,
+                    Duration::from_secs(3600)
+                )
+                .await
+                .unwrap(),
+            "organization invitation request {attempt} should be allowed"
+        );
+    }
+    assert!(
+        !limiter
+            .check_subject(
+                AuthRateLimitScope::InvitationCreation,
+                &organization_subject,
+                100,
+                Duration::from_secs(3600)
+            )
+            .await
+            .unwrap(),
+        "the 101st organization invitation request should be blocked"
     );
 }

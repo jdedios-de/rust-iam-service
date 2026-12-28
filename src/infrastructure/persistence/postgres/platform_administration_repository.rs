@@ -35,7 +35,7 @@ async fn ensure_active_identity(
     identity_id: Uuid,
 ) -> Result<(), PlatformAdministrationError> {
     let status: Option<String> =
-        sqlx::query_scalar("SELECT status FROM identities WHERE id = $1 FOR UPDATE")
+        sqlx::query_scalar("SELECT status FROM identities WHERE id = $1 FOR SHARE")
             .bind(identity_id)
             .fetch_optional(&mut **tx)
             .await
@@ -291,7 +291,7 @@ impl PlatformAdministrationRepository for PostgresPlatformAdministrationReposito
                WHERE o.id = $1 AND o.status = 'failed'
                  AND o.encrypted_payload IS NOT NULL
                  AND i.status = 'pending' AND i.expires_at > NOW()
-               FOR UPDATE OF o, i"#,
+               FOR UPDATE OF o"#,
         )
         .bind(outbox_id)
         .fetch_optional(&mut *tx)

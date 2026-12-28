@@ -168,9 +168,12 @@ where
         // Generate the access JWT before rotation. It is not returned unless
         // the repository successfully commits the rotation.
         let access_span = info_span!("access_token.generate", outcome = tracing::field::Empty);
-        let access_result = async { self.token_issuer.issue(identity_id, user_id) }
-            .instrument(access_span.clone())
-            .await;
+        let access_result = async {
+            self.token_issuer
+                .issue(identity_id, user_id, identity.auth_version())
+        }
+        .instrument(access_span.clone())
+        .await;
         access_span.record(
             "outcome",
             if access_result.is_ok() {

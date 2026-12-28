@@ -232,3 +232,19 @@ The completed v1 foundation does not resolve every future product/operations que
 7. Evaluate PostgreSQL row-level security with the actual connection-pooling and tenant-context model before introducing it.
 
 The original nine-step implementation sequence is complete. Future work should be tracked separately from those completed tasks.
+
+
+## Task 10 security review notes
+
+The application runtime container is hardened to run as a non-root UID/GID with dropped Linux capabilities, `no-new-privileges`, and a read-only root filesystem in Compose. CI verifies the runtime image user.
+
+The following items remain production-hardening requirements and must not be interpreted as completed merely because the application-level security tests pass:
+
+- Split PostgreSQL migration ownership from the runtime application's database privileges. The current startup path runs SQLx migrations through the configured application pool, and the Compose bootstrap account is a PostgreSQL superuser. A separate migration runner and restricted runtime pool are required before production.
+- Access-token invalidation is implemented with an identity `auth_version` claim checked against PostgreSQL on authenticated routes. Password changes and every identity status transition increment the version transactionally with refresh-token revocation; reactivation cannot revive pre-lock tokens. Login session persistence checks that the version has not changed since password verification. See [Protected API v1](protected-api-v1.md).
+- Add account-aware rate limiting and invitation creation quotas in addition to the existing client-IP limits.
+- Treat email outbox delivery as at-least-once. SMTP cannot provide exactly-once delivery; a crash after provider acceptance may cause a duplicate, and revocation may race with a message already claimed by a worker.
+- Configure external audit-chain export/anchoring and independently administered immutable retention for production.
+- Establish production key rotation, backup/restore, secret distribution, database access auditing, TLS ingress, and incident-response procedures.
+
+These are explicit residual risks and deployment gates, not claims that the current v1 implementation already provides those controls.

@@ -102,6 +102,7 @@ impl PasswordCredentialRepository for FakePasswordCredentialRepository {
     async fn update_and_revoke_refresh_tokens(
         &self,
         _credential: &PasswordCredential,
+        _expected_auth_version: i64,
     ) -> Result<(), PasswordCredentialRepositoryError> {
         Ok(())
     }
@@ -127,7 +128,12 @@ impl PasswordHasher for FakeAuthenticationHasher {
 struct FakeTokenIssuer;
 
 impl TokenIssuer for FakeTokenIssuer {
-    fn issue(&self, _identity_id: Uuid, _user_id: Uuid) -> Result<String, TokenIssuerError> {
+    fn issue(
+        &self,
+        _identity_id: Uuid,
+        _user_id: Uuid,
+        _auth_version: i64,
+    ) -> Result<String, TokenIssuerError> {
         Ok("fake-access-token".to_string())
     }
 }
@@ -138,6 +144,14 @@ struct FakeRefreshTokenRepository;
 impl RefreshTokenRepository for FakeRefreshTokenRepository {
     async fn save(&self, _token: &RefreshToken) -> Result<(), RefreshTokenRepositoryError> {
         Ok(())
+    }
+
+    async fn save_if_identity_version(
+        &self,
+        token: &RefreshToken,
+        _expected_auth_version: i64,
+    ) -> Result<(), RefreshTokenRepositoryError> {
+        self.save(token).await
     }
 
     async fn rotate(

@@ -9,6 +9,7 @@ use crate::application::ports::token_issuer::{TokenIssuer, TokenIssuerError};
 struct AccessTokenClaims {
     sub: String,
     user_id: String,
+    auth_version: i64,
     iat: usize,
     exp: usize,
     iss: String,
@@ -31,13 +32,19 @@ impl JwtTokenIssuer {
 }
 
 impl TokenIssuer for JwtTokenIssuer {
-    fn issue(&self, identity_id: Uuid, user_id: Uuid) -> Result<String, TokenIssuerError> {
+    fn issue(
+        &self,
+        identity_id: Uuid,
+        user_id: Uuid,
+        auth_version: i64,
+    ) -> Result<String, TokenIssuerError> {
         let now = Utc::now();
         let expiration = now + Duration::minutes(self.expiration_minutes);
 
         let claims = AccessTokenClaims {
             sub: identity_id.to_string(),
             user_id: user_id.to_string(),
+            auth_version,
             iat: now.timestamp() as usize,
             exp: expiration.timestamp() as usize,
             iss: self.issuer.clone(),

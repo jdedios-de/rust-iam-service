@@ -18,7 +18,7 @@ fn jwt_token_verification_accepts_valid_token() {
     let token_verifier = JwtTokenVerifier::new(secret, issuer);
 
     let token = token_issuer
-        .issue(identity_id, user_id)
+        .issue(identity_id, user_id, 1)
         .expect("Token should be generated");
 
     let verified = token_verifier
@@ -38,7 +38,7 @@ fn jwt_token_verification_rejects_tampered_token() {
     let token_verifier = JwtTokenVerifier::new(secret, "rust-iam-service".to_string());
 
     let mut token = token_issuer
-        .issue(Uuid::new_v4(), Uuid::new_v4())
+        .issue(Uuid::new_v4(), Uuid::new_v4(), 1)
         .expect("Token should be generated");
 
     token.push('x');
@@ -56,7 +56,7 @@ fn jwt_token_verification_rejects_expired_token() {
     let token_verifier = JwtTokenVerifier::new(secret, issuer);
 
     let token = token_issuer
-        .issue(Uuid::new_v4(), Uuid::new_v4())
+        .issue(Uuid::new_v4(), Uuid::new_v4(), 1)
         .expect("Token should be generated");
 
     assert!(token_verifier.verify(&token).is_err());

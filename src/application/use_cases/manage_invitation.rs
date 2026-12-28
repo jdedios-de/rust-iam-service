@@ -1,5 +1,5 @@
 use chrono::{Duration, Utc};
-use std::{net::IpAddr, sync::Arc};
+use std::{net::IpAddr, sync::Arc, time::Duration as StdDuration};
 use thiserror::Error;
 
 use crate::{
@@ -31,6 +31,8 @@ pub enum ManageInvitationError {
     Forbidden,
     #[error("An active invitation already exists")]
     AlreadyPending,
+    #[error("The organization has reached its pending invitation quota")]
+    QuotaExceeded,
 }
 
 pub struct ManageInvitation<R, G, C> {
@@ -73,6 +75,23 @@ where
         request_id: Option<String>,
     ) -> Result<uuid::Uuid, ManageInvitationError> {
         let email = EmailAddress::new(email).map_err(|_| ManageInvitationError::InvalidEmail)?;
+        let actor_key = format!("actor:{}", actor_id.as_uuid());
+        let organization_key = format!("organization:{}", organization_id.as_uuid());
+        for (subject, limit) in [(&actor_key, 10), (&organization_key, 100)] {
+            let allowed = self
+                .rate_limiter
+                .check_subject(
+                    AuthRateLimitScope::InvitationCreation,
+                    subject,
+                    limit,
+                    StdDuration::from_secs(3600),
+                )
+                .await
+                .map_err(map_rate_limit_error)?;
+            if !allowed {
+                return Err(ManageInvitationError::RateLimited);
+            }
+        }
         let token = self
             .token_generator
             .generate()
@@ -152,6 +171,7 @@ where
         identity_id: IdentityId,
         email: &str,
         raw_token: &str,
+        expected_auth_version: i64,
         client_ip: IpAddr,
         request_id: Option<String>,
     ) -> Result<OrganizationId, ManageInvitationError> {
@@ -169,7 +189,13 @@ where
         }
         let token_hash = self.token_generator.hash(raw_token);
         self.repository
-            .accept(identity_id, email.as_str(), token_hash, request_id)
+            .accept(
+                identity_id,
+                email.as_str(),
+                token_hash,
+                expected_auth_version,
+                request_id,
+            )
             .await
             .map_err(map_repository_error)
     }
@@ -189,6 +215,7 @@ fn map_rate_limit_error(error: AuthRateLimiterError) -> ManageInvitationError {
 fn map_repository_error(error: InvitationRepositoryError) -> ManageInvitationError {
     match error {
         InvitationRepositoryError::AlreadyPending => ManageInvitationError::AlreadyPending,
+        InvitationRepositoryError::QuotaExceeded => ManageInvitationError::QuotaExceeded,
         InvitationRepositoryError::Forbidden => ManageInvitationError::Forbidden,
         InvitationRepositoryError::NotFoundOrInvalid => ManageInvitationError::InvalidToken,
         InvitationRepositoryError::Persistence => ManageInvitationError::Unavailable,

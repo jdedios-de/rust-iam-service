@@ -33,7 +33,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         );
     }
 
-    let database_url = required_env("DATABASE_URL")?;
+    let database_url = required_env("IAM_BREAK_GLASS_DATABASE_URL")?;
     let pool = create_connection_pool(&database_url).await?;
     let administration =
         PlatformAdministration::new(PostgresPlatformAdministrationRepository::new(pool.clone()));

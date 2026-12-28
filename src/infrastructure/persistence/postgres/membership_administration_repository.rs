@@ -249,7 +249,7 @@ impl MembershipAdministrationRepository for PostgresMembershipAdministrationRepo
             outcome = tracing::field::Empty
         );
         let update =
-            sqlx::query("UPDATE identities SET status = $2, updated_at = NOW() WHERE id = $1")
+            sqlx::query("UPDATE identities SET status = $2, auth_version = auth_version + 1, updated_at = NOW() WHERE id = $1")
                 .bind(change.target_id.as_uuid())
                 .bind(new_status)
                 .execute(&mut *tx)
@@ -387,59 +387,18 @@ impl MembershipAdministrationRepository for PostgresMembershipAdministrationRepo
         }
 
         if new_status == "active" {
-            if old_status.is_none() {
-                sqlx::query(
-                    r#"INSERT INTO identity_organizations
-                       (identity_id, organization_id, status)
-                       VALUES ($1, $2, 'active')"#,
-                )
-                .bind(change.target_id.as_uuid())
-                .bind(change.organization_id.as_uuid())
-                .execute(&mut *tx)
-                .await
-                .map_err(|_| MembershipAdministrationError::Persistence)?;
-            } else {
-                sqlx::query(
-                    r#"UPDATE identity_organizations
-                       SET status = 'active', updated_at = NOW(),
-                           suspended_at = NULL, deactivated_at = NULL
-                       WHERE identity_id = $1 AND organization_id = $2"#,
-                )
-                .bind(change.target_id.as_uuid())
-                .bind(change.organization_id.as_uuid())
-                .execute(&mut *tx)
-                .await
-                .map_err(|_| MembershipAdministrationError::Persistence)?;
-
-                // Reactivation intentionally grants no previously held elevated
-                // roles. All active grants are revoked before assigning USER.
-                sqlx::query(
-                    r#"UPDATE identity_roles
-                       SET revoked_at = NOW(), revoked_by = $3
-                       WHERE identity_id = $1
-                         AND organization_id = $2
-                         AND revoked_at IS NULL"#,
-                )
-                .bind(change.target_id.as_uuid())
-                .bind(change.organization_id.as_uuid())
-                .bind(change.actor_id.as_uuid())
-                .execute(&mut *tx)
-                .await
-                .map_err(|_| MembershipAdministrationError::Persistence)?;
-            }
-
-            let user_role = sqlx::query(
-                r#"INSERT INTO identity_roles (identity_id, organization_id, role_id)
-                   SELECT $1, $2, id FROM roles WHERE code = 'USER'
-                   ON CONFLICT (identity_id, organization_id, role_id)
-                   WHERE revoked_at IS NULL DO NOTHING"#,
+            // The database function reactivates/creates the membership and
+            // restores only USER. The runtime role cannot write role grants.
+            let reactivated = sqlx::query_scalar::<_, bool>(
+                "SELECT reactivate_membership_with_user_role($1, $2, $3)",
             )
+            .bind(change.actor_id.as_uuid())
             .bind(change.target_id.as_uuid())
             .bind(change.organization_id.as_uuid())
-            .execute(&mut *tx)
+            .fetch_one(&mut *tx)
             .await
             .map_err(|_| MembershipAdministrationError::Persistence)?;
-            if user_role.rows_affected() != 1 {
+            if !reactivated {
                 return Err(MembershipAdministrationError::Persistence);
             }
         } else {

@@ -6,6 +6,8 @@ use crate::application::ports::invitation_repository::{
 };
 use crate::domain::value_objects::{identity_id::IdentityId, organization_id::OrganizationId};
 
+const MAX_PENDING_INVITATIONS_PER_ORGANIZATION: i64 = 500;
+
 #[derive(Clone)]
 pub struct PostgresInvitationRepository {
     pool: PgPool,
@@ -160,6 +162,43 @@ impl InvitationRepository for PostgresInvitationRepository {
         )
         .await?;
 
+        // A transaction-scoped advisory lock serializes quota checks per
+        // organization without granting the runtime role table UPDATE access.
+        sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1::uuid::text, 0))")
+            .bind(invitation.organization_id.as_uuid())
+            .execute(&mut *tx)
+            .await
+            .map_err(|_| InvitationRepositoryError::Persistence)?;
+        let organization_active: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM organizations WHERE id = $1 AND status = 'active')",
+        )
+        .bind(invitation.organization_id.as_uuid())
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(|_| InvitationRepositoryError::Persistence)?;
+        if !organization_active {
+            return Err(InvitationRepositoryError::Forbidden);
+        }
+        // Expire stale rows before checking the partial unique email index and
+        // quota, so an expired invitation does not block a replacement.
+        sqlx::query(
+            "UPDATE invitations SET status = 'expired' WHERE organization_id = $1 AND status = 'pending' AND expires_at <= NOW()",
+        )
+        .bind(invitation.organization_id.as_uuid())
+        .execute(&mut *tx)
+        .await
+        .map_err(|_| InvitationRepositoryError::Persistence)?;
+        let pending_count: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM invitations WHERE organization_id = $1 AND status = 'pending' AND expires_at > NOW()",
+        )
+        .bind(invitation.organization_id.as_uuid())
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(|_| InvitationRepositoryError::Persistence)?;
+        if pending_count >= MAX_PENDING_INVITATIONS_PER_ORGANIZATION {
+            return Err(InvitationRepositoryError::QuotaExceeded);
+        }
+
         let inserted = sqlx::query(
             r#"INSERT INTO invitations
                (id, organization_id, email, token_hash, created_by, expires_at)
@@ -256,6 +295,7 @@ impl InvitationRepository for PostgresInvitationRepository {
         identity_id: IdentityId,
         normalized_email: &str,
         token_hash: Vec<u8>,
+        expected_auth_version: i64,
         request_id: Option<String>,
     ) -> Result<OrganizationId, InvitationRepositoryError> {
         if token_hash.len() != 32 {
@@ -266,44 +306,41 @@ impl InvitationRepository for PostgresInvitationRepository {
             .begin()
             .await
             .map_err(|_| InvitationRepositoryError::Persistence)?;
-        let identity: Option<(String, String)> =
-            sqlx::query_as("SELECT status, email FROM identities WHERE id = $1 FOR SHARE")
-                .bind(identity_id.as_uuid())
-                .fetch_optional(&mut *tx)
-                .await
-                .map_err(|_| InvitationRepositoryError::Persistence)?;
-        let (identity_status, identity_email) =
+        let identity: Option<(String, String, i64)> = sqlx::query_as(
+            "SELECT status, email, auth_version FROM identities WHERE id = $1 FOR SHARE",
+        )
+        .bind(identity_id.as_uuid())
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(|_| InvitationRepositoryError::Persistence)?;
+        let (identity_status, identity_email, current_auth_version) =
             identity.ok_or(InvitationRepositoryError::NotFoundOrInvalid)?;
-        if identity_status != "active"
+        if current_auth_version != expected_auth_version
+            || identity_status != "active"
             || !identity_email.trim().eq_ignore_ascii_case(normalized_email)
         {
             return Err(InvitationRepositoryError::NotFoundOrInvalid);
         }
 
-        let row: Option<(uuid::Uuid, uuid::Uuid, String)> = sqlx::query_as(
-            r#"SELECT inv.id, inv.organization_id, inv.status
-               FROM invitations inv
-               WHERE inv.token_hash = $1
-                 AND LOWER(BTRIM(inv.email)) = $2
-               FOR UPDATE OF inv"#,
+        let row: Option<(
+            uuid::Uuid,
+            uuid::Uuid,
+            String,
+            chrono::DateTime<chrono::Utc>,
+        )> = sqlx::query_as(
+            r#"SELECT invitation_id, organization_id, invitation_status, expires_at
+               FROM find_invitation_by_token($1, $2)"#,
         )
-        .bind(token_hash)
+        .bind(token_hash.clone())
         .bind(normalized_email)
         .fetch_optional(&mut *tx)
         .await
         .map_err(|_| InvitationRepositoryError::Persistence)?;
-        let (invitation_id, organization_uuid, status) =
+        let (invitation_id, organization_uuid, status, expires_at) =
             row.ok_or(InvitationRepositoryError::NotFoundOrInvalid)?;
         if status != "pending" {
             return Err(InvitationRepositoryError::NotFoundOrInvalid);
         }
-
-        let expires_at: chrono::DateTime<chrono::Utc> =
-            sqlx::query_scalar("SELECT expires_at FROM invitations WHERE id = $1")
-                .bind(invitation_id)
-                .fetch_one(&mut *tx)
-                .await
-                .map_err(|_| InvitationRepositoryError::Persistence)?;
         if expires_at <= chrono::Utc::now() {
             sqlx::query("UPDATE invitations SET status = 'expired' WHERE id = $1")
                 .bind(invitation_id)
@@ -336,63 +373,24 @@ impl InvitationRepository for PostgresInvitationRepository {
         .await
         .map_err(|_| InvitationRepositoryError::Persistence)?;
 
-        if existing.is_none() {
-            sqlx::query(
-                "INSERT INTO identity_organizations (identity_id, organization_id, status) VALUES ($1, $2, 'active')",
-            )
-            .bind(identity_id.as_uuid())
-            .bind(organization_uuid)
-            .execute(&mut *tx)
-            .await
-            .map_err(|_| InvitationRepositoryError::Persistence)?;
-        } else {
-            if existing.as_deref() == Some("active") {
-                return Err(InvitationRepositoryError::NotFoundOrInvalid);
-            }
-            sqlx::query(
-                r#"UPDATE identity_organizations
-                   SET status = 'active', updated_at = NOW(), suspended_at = NULL, deactivated_at = NULL
-                   WHERE identity_id = $1 AND organization_id = $2"#,
-            )
-            .bind(identity_id.as_uuid())
-            .bind(organization_uuid)
-            .execute(&mut *tx)
-            .await
-            .map_err(|_| InvitationRepositoryError::Persistence)?;
-            sqlx::query(
-                r#"UPDATE identity_roles SET revoked_at = NOW(), revoked_by = $3
-                   WHERE identity_id = $1 AND organization_id = $2 AND revoked_at IS NULL"#,
-            )
-            .bind(identity_id.as_uuid())
-            .bind(organization_uuid)
-            .bind(identity_id.as_uuid())
-            .execute(&mut *tx)
-            .await
-            .map_err(|_| InvitationRepositoryError::Persistence)?;
+        if existing.as_deref() == Some("active") {
+            return Err(InvitationRepositoryError::NotFoundOrInvalid);
         }
 
-        let assigned = sqlx::query(
-            r#"INSERT INTO identity_roles (identity_id, organization_id, role_id)
-               SELECT $1, $2, id FROM roles WHERE code = 'USER'"#,
-        )
-        .bind(identity_id.as_uuid())
-        .bind(organization_uuid)
-        .execute(&mut *tx)
-        .await
-        .map_err(|_| InvitationRepositoryError::Persistence)?;
-        if assigned.rows_affected() != 1 {
+        let accepted_organization: uuid::Uuid =
+            sqlx::query_scalar("SELECT accept_invitation_membership($1, $2, $3, $4, $5)")
+                .bind(identity_id.as_uuid())
+                .bind(expected_auth_version)
+                .bind(invitation_id)
+                .bind(token_hash)
+                .bind(normalized_email)
+                .fetch_one(&mut *tx)
+                .await
+                .map_err(|_| InvitationRepositoryError::Persistence)?;
+        if accepted_organization != organization_uuid {
             return Err(InvitationRepositoryError::Persistence);
         }
 
-        sqlx::query(
-            r#"UPDATE invitations SET status = 'accepted', accepted_by = $2, accepted_at = NOW()
-               WHERE id = $1 AND status = 'pending'"#,
-        )
-        .bind(invitation_id)
-        .bind(identity_id.as_uuid())
-        .execute(&mut *tx)
-        .await
-        .map_err(|_| InvitationRepositoryError::Persistence)?;
         audit(
             &mut tx,
             "invitation.accepted",

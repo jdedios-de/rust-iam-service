@@ -17,6 +17,7 @@ use crate::{
     domain::value_objects::{authorization::PermissionCode, identity_id::IdentityId},
     interfaces::http::{
         app_state::AppState, authorization::TenantAuthorization, observability::RequestTraceSpan,
+        rate_limiting::InvitationCreationRateLimit,
     },
 };
 
@@ -63,11 +64,16 @@ pub struct InvitationApiError {
 
 pub struct AuthenticatedIdentity {
     identity_id: IdentityId,
+    auth_version: i64,
 }
 
 impl AuthenticatedIdentity {
     pub fn identity_id(&self) -> IdentityId {
         self.identity_id
+    }
+
+    pub fn auth_version(&self) -> i64 {
+        self.auth_version
     }
 }
 
@@ -88,11 +94,24 @@ impl<'r> FromRequest<'r> for AuthenticatedIdentity {
             Outcome::Success(state) => state,
             _ => return Outcome::Error((Status::ServiceUnavailable, ())),
         };
-        match state.token_verifier.verify(token) {
-            Ok(verified) => Outcome::Success(Self {
-                identity_id: IdentityId::new(verified.identity_id),
-            }),
-            Err(_) => Outcome::Error((Status::Unauthorized, ())),
+        let verified = match state.token_verifier.verify(token) {
+            Ok(verified) => verified,
+            Err(_) => return Outcome::Error((Status::Unauthorized, ())),
+        };
+        let identity_id = IdentityId::new(verified.identity_id);
+        match state.identity_repository.find_by_id(&identity_id).await {
+            Ok(Some(identity))
+                if identity.can_authenticate()
+                    && identity.user_id().as_uuid() == verified.user_id
+                    && identity.auth_version() == verified.auth_version =>
+            {
+                Outcome::Success(Self {
+                    identity_id,
+                    auth_version: verified.auth_version,
+                })
+            }
+            Ok(Some(_)) | Ok(None) => Outcome::Error((Status::Unauthorized, ())),
+            Err(_) => Outcome::Error((Status::ServiceUnavailable, ())),
         }
     }
 }
@@ -131,6 +150,10 @@ fn map_error(error: ManageInvitationError) -> (Status, Json<InvitationApiError>)
         ManageInvitationError::AlreadyPending => {
             (Status::Conflict, "An active invitation already exists")
         }
+        ManageInvitationError::QuotaExceeded => (
+            Status::TooManyRequests,
+            "The organization has reached its pending invitation quota",
+        ),
     };
     (
         status,
@@ -156,6 +179,7 @@ fn map_error(error: ManageInvitationError) -> (Status, Json<InvitationApiError>)
         (status = 401, description = "Missing or invalid access token"),
         (status = 403, description = "Invitation permission denied"),
         (status = 409, description = "An active invitation already exists", body = InvitationApiError),
+        (status = 429, description = "Invitation creation rate or organization quota exceeded", body = InvitationApiError),
         (status = 503, description = "Invitation service unavailable", body = InvitationApiError)
     )
 )]
@@ -166,6 +190,7 @@ fn map_error(error: ManageInvitationError) -> (Status, Json<InvitationApiError>)
 )]
 pub async fn create_invitation(
     organization_id: String,
+    _rate_limit: InvitationCreationRateLimit,
     authorization: TenantAuthorization,
     state: &State<AppState>,
     trace: RequestTraceSpan,
@@ -376,7 +401,7 @@ pub async fn revoke_invitation(
 )]
 #[post("/accept", format = "json", data = "<request>")]
 pub async fn accept_invitation(
-    identity: AuthenticatedIdentity,
+    authenticated: AuthenticatedIdentity,
     client_ip: ClientIp,
     state: &State<AppState>,
     trace: RequestTraceSpan,
@@ -384,7 +409,7 @@ pub async fn accept_invitation(
 ) -> Result<Json<InvitationAcceptedResponse>, (Status, Json<InvitationApiError>)> {
     let identity = state
         .identity_repository
-        .find_by_id(&identity.identity_id())
+        .find_by_id(&authenticated.identity_id())
         .await
         .map_err(|_| {
             (
@@ -407,6 +432,7 @@ pub async fn accept_invitation(
             identity.id(),
             identity.email().as_str(),
             &request.token,
+            authenticated.auth_version(),
             client_ip.ip(),
             Some(trace.request_id.clone()),
         )

@@ -8,7 +8,7 @@ The service implements identity registration and authentication, tenant-aware au
 
 **Implementation Tasks 1–9 are complete and merged into main.** The current repository includes the authorization schema and domain contracts, tenant-scoped authorization, membership lifecycle operations, invitation lifecycle, email delivery, platform-admin/outbox operations, and protected HTTP routes.
 
-This is an actively developed project, not a claim of production certification. Production deployment still requires environment-specific security, TLS, secrets, backup, retention, alert delivery, and recovery configuration.
+This is an actively developed project, not a claim of production certification. Production deployment still requires environment-specific security, TLS, secrets, backup, retention, alert delivery, and recovery configuration. The current Task 10 review and outstanding production-readiness findings are tracked in [Task 10 Security Review](docs/task-10-security-review.md). PostgreSQL runtime, migration, and break-glass credentials are separated; see [Database Operations](docs/database-operations.md).
 
 ## Features
 
@@ -23,6 +23,7 @@ This is an actively developed project, not a claim of production certification. 
 - Logout and password changes with refresh-token revocation.
 - Any identity status transition revokes all refresh sessions transactionally.
 - Redis-backed login, registration, and password-change rate limiting (five requests per minute per client IP by default).
+- Invitation creation limits of 10 per authenticated actor per hour and 100 per organization per hour, plus a transactionally enforced cap of 500 active pending invitations per organization.
 
 ### Tenant-aware authorization
 - Organization-scoped memberships, roles, and permissions.
@@ -267,3 +268,16 @@ A separate email-verification feature is not currently implemented. Invitation a
 - [Observability](observability/README.md)
 
 **Repository:** https://github.com/jdedios-de/rust-iam-service
+
+
+## Task 10 security hardening
+
+The application runtime container is configured to run as the dedicated non-root UID/GID 10001. The Compose app service additionally drops all Linux capabilities, enables `no-new-privileges`, and uses a read-only root filesystem with a small `/tmp` tmpfs. CI builds the runtime image and verifies the configured container user.
+
+These controls reduce the impact of an application compromise; they do not replace least-privilege database credentials, production secret management, network policy, host hardening, or an external security assessment.
+
+Compose uses a bootstrap administrator only to provision the database roles. Schema ownership and migrations are handled by the one-shot migration service using `iam_migrator`; the API connects as the restricted `iam_runtime` role; and the offline platform-administration tool uses `iam_operator`. The API no longer runs migrations at startup. Existing PostgreSQL volumes require the documented application-object ownership transfer procedure; rehearse that upgrade against a copy before production use. See [Database Operations](docs/database-operations.md).
+
+Access JWTs carry an identity `auth_version` checked against PostgreSQL on every authenticated route. Password changes and identity lock, disable, or reactivation increment the version in the same transaction as refresh-token revocation, so previously issued access tokens cannot be reused after those changes. Login session persistence also checks the version to prevent a stale-password login race. The rollout invalidates pre-version access JWTs; clients must authenticate again.
+
+The outbox uses at-least-once delivery with unique claim tokens, 30-second lease renewal, and bounded SMTP DNS/connect/read/write operations. Completion and retry updates are fenced by the current claim token, and invitation validity is checked again immediately before sending. A provider acceptance followed by a database/process failure can still cause duplicate email delivery; revocation can still race after the final check. Invitation acceptance independently checks token, expiry, status, and mailbox identity, so a stale email cannot restore invitation validity. Do not treat SMTP delivery as exactly once.

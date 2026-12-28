@@ -52,6 +52,7 @@ impl PasswordCredentialRepository for FakeCredentialRepository {
     async fn update_and_revoke_refresh_tokens(
         &self,
         credential: &PasswordCredential,
+        _expected_auth_version: i64,
     ) -> Result<(), PasswordCredentialRepositoryError> {
         if *self.fail_atomic_update.lock().unwrap() {
             return Err(PasswordCredentialRepositoryError::Persistence);
@@ -122,6 +123,7 @@ async fn change_password_rejects_short_new_password() {
             identity_id: identity_id.as_uuid(),
             current_password: "correct-current-password".to_string(),
             new_password: "short".to_string(),
+            expected_auth_version: 1,
         })
         .await;
 
@@ -138,6 +140,7 @@ async fn change_password_rejects_incorrect_current_password() {
             identity_id: identity_id.as_uuid(),
             current_password: "wrong-current-password".to_string(),
             new_password: "new-secure-password".to_string(),
+            expected_auth_version: 1,
         })
         .await;
 
@@ -158,6 +161,7 @@ async fn change_password_updates_hash_and_revokes_refresh_tokens() {
             identity_id: identity_id.as_uuid(),
             current_password: "correct-current-password".to_string(),
             new_password: "new-secure-password".to_string(),
+            expected_auth_version: 1,
         })
         .await;
 
@@ -185,6 +189,7 @@ async fn failed_atomic_password_change_keeps_old_password_and_sessions() {
             identity_id: identity_id.as_uuid(),
             current_password: "correct-current-password".to_string(),
             new_password: "new-secure-password".to_string(),
+            expected_auth_version: 1,
         })
         .await;
 

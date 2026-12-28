@@ -13,6 +13,7 @@ pub struct ChangePasswordCommand {
     pub identity_id: Uuid,
     pub current_password: String,
     pub new_password: String,
+    pub expected_auth_version: i64,
 }
 
 #[derive(Debug, Error)]
@@ -25,6 +26,9 @@ pub enum ChangePasswordError {
 
     #[error("Password change service unavailable")]
     ServiceUnavailable,
+
+    #[error("Authenticated identity state changed")]
+    IdentityChanged,
 }
 
 pub struct ChangePassword<CredentialRepo, Hasher> {
@@ -81,7 +85,7 @@ where
         // Password replacement and refresh-token revocation share one database
         // transaction so a persistence failure cannot leave old sessions valid.
         self.credential_repository
-            .update_and_revoke_refresh_tokens(&credential)
+            .update_and_revoke_refresh_tokens(&credential, command.expected_auth_version)
             .await
             .map_err(map_repository_error)?;
 
@@ -89,8 +93,11 @@ where
     }
 }
 
-fn map_repository_error(_: PasswordCredentialRepositoryError) -> ChangePasswordError {
-    ChangePasswordError::ServiceUnavailable
+fn map_repository_error(error: PasswordCredentialRepositoryError) -> ChangePasswordError {
+    match error {
+        PasswordCredentialRepositoryError::IdentityChanged => ChangePasswordError::IdentityChanged,
+        _ => ChangePasswordError::ServiceUnavailable,
+    }
 }
 
 fn map_hasher_error(_: PasswordHasherError) -> ChangePasswordError {

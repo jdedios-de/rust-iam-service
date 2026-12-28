@@ -1,7 +1,8 @@
 use std::{
     io::{Read, Write},
-    net::TcpStream,
-    sync::Arc,
+    net::{Shutdown, SocketAddr, TcpStream},
+    sync::{Arc, mpsc},
+    thread::JoinHandle,
     time::Duration,
 };
 
@@ -10,6 +11,36 @@ use rustls::{ClientConfig, ClientConnection, RootCertStore, StreamOwned};
 use tokio::task;
 
 use crate::application::ports::email_delivery::{EmailDelivery, EmailDeliveryError, EmailMessage};
+
+struct SocketDeadline {
+    cancel: mpsc::Sender<()>,
+    watchdog: Option<JoinHandle<()>>,
+}
+
+impl SocketDeadline {
+    fn start(socket: &TcpStream, deadline: Duration) -> std::io::Result<Self> {
+        let watchdog_socket = socket.try_clone()?;
+        let (cancel, cancelled) = mpsc::channel();
+        let watchdog = std::thread::spawn(move || {
+            if cancelled.recv_timeout(deadline).is_err() {
+                let _ = watchdog_socket.shutdown(Shutdown::Both);
+            }
+        });
+        Ok(Self {
+            cancel,
+            watchdog: Some(watchdog),
+        })
+    }
+}
+
+impl Drop for SocketDeadline {
+    fn drop(&mut self) {
+        let _ = self.cancel.send(());
+        if let Some(watchdog) = self.watchdog.take() {
+            let _ = watchdog.join();
+        }
+    }
+}
 
 #[derive(Clone)]
 pub struct BrevoSmtpEmailDelivery {
@@ -55,7 +86,11 @@ impl BrevoSmtpEmailDelivery {
         })
     }
 
-    fn send_blocking(&self, message: EmailMessage) -> Result<(), EmailDeliveryError> {
+    fn send_blocking(
+        &self,
+        message: EmailMessage,
+        socket_address: SocketAddr,
+    ) -> Result<(), EmailDeliveryError> {
         if !validate_header(&message.recipient) {
             return Err(EmailDeliveryError::Permanent);
         }
@@ -66,13 +101,17 @@ impl BrevoSmtpEmailDelivery {
             return Err(EmailDeliveryError::Permanent);
         }
 
-        let address = format!("{}:{}", self.host, self.port);
-        let socket = TcpStream::connect(address).map_err(|_| EmailDeliveryError::Transient)?;
-        socket
-            .set_read_timeout(Some(Duration::from_secs(20)))
+        let socket = TcpStream::connect_timeout(&socket_address, Duration::from_secs(5))
             .map_err(|_| EmailDeliveryError::Transient)?;
         socket
-            .set_write_timeout(Some(Duration::from_secs(20)))
+            .set_read_timeout(Some(Duration::from_secs(3)))
+            .map_err(|_| EmailDeliveryError::Transient)?;
+        socket
+            .set_write_timeout(Some(Duration::from_secs(3)))
+            .map_err(|_| EmailDeliveryError::Transient)?;
+        // A cloned descriptor lets the watchdog interrupt even a peer that
+        // trickles bytes often enough to evade individual socket timeouts.
+        let _deadline = SocketDeadline::start(&socket, Duration::from_secs(60))
             .map_err(|_| EmailDeliveryError::Transient)?;
         let server_name = rustls::pki_types::ServerName::try_from(self.host.clone())
             .map_err(|_| EmailDeliveryError::Permanent)?;
@@ -134,8 +173,19 @@ impl BrevoSmtpEmailDelivery {
 #[async_trait::async_trait]
 impl EmailDelivery for BrevoSmtpEmailDelivery {
     async fn send(&self, message: EmailMessage) -> Result<(), EmailDeliveryError> {
+        let addresses = tokio::time::timeout(
+            Duration::from_secs(5),
+            tokio::net::lookup_host((self.host.as_str(), self.port)),
+        )
+        .await
+        .map_err(|_| EmailDeliveryError::Transient)?
+        .map_err(|_| EmailDeliveryError::Transient)?;
+        let socket_address = addresses
+            .into_iter()
+            .next()
+            .ok_or(EmailDeliveryError::Transient)?;
         let adapter = self.clone();
-        task::spawn_blocking(move || adapter.send_blocking(message))
+        task::spawn_blocking(move || adapter.send_blocking(message, socket_address))
             .await
             .map_err(|_| EmailDeliveryError::Transient)?
     }

@@ -1,14 +1,14 @@
 # Platform administrator and outbox operations
 
 **Implementation status:** Task 8 complete.  
-**Execution model:** Offline/operator-controlled binary; these operations are not exposed over HTTP.
+**Execution model:** Offline/operator-controlled binary; these operations are not exposed over HTTP. The binary requires the dedicated `IAM_BREAK_GLASS_DATABASE_URL` credential, not the API runtime database URL. See [Database Operations](database-operations.md) for role provisioning and least-privilege grants.
 
 The platform_admin_operations binary performs exceptional platform-administrator operations and audited manual retry of failed invitation email. It requires direct access to the IAM PostgreSQL database and explicit operator confirmation.
 
 ## Operator controls
 
 Every invocation requires:
-- DATABASE_URL: connection to the IAM PostgreSQL database using an operator-controlled account.
+- IAM_BREAK_GLASS_DATABASE_URL: connection to the IAM PostgreSQL database using an operator-controlled account.
 - IAM_BREAK_GLASS_OPERATOR: short operator/change-ticket identifier (1–100 characters).
 - IAM_BREAK_GLASS_CONFIRM: exact value I UNDERSTAND THIS IS A BREAK-GLASS OPERATION.
 
@@ -22,7 +22,7 @@ Choose an existing identity whose owner has been verified through an out-of-band
 
     IAM_BREAK_GLASS_OPERATOR="change-1234" \
     IAM_BREAK_GLASS_CONFIRM="I UNDERSTAND THIS IS A BREAK-GLASS OPERATION" \
-    DATABASE_URL="..." \
+    IAM_BREAK_GLASS_DATABASE_URL="..." \
     cargo run --bin platform_admin_operations -- bootstrap "<identity-uuid>" "Initial platform administrator bootstrap"
 
 The operation serializes on a PostgreSQL advisory lock, locks the singleton bootstrap-state row, confirms bootstrap has never been consumed, verifies the target identity is active, inserts the first platform-administrator grant, marks bootstrap consumed, and appends the audit event in one transaction. It refuses to run if an active platform administrator already exists. Migrations never create a platform-administrator grant.
@@ -70,3 +70,10 @@ No identity IDs, emails, request IDs, invitation tokens, or provider error text 
 - Do not edit outbox rows manually to force a retry.
 - Confirm the invitation remains valid before retry; the command enforces this check.
 - Test backup/restore and database access procedures before relying on break-glass operations in production.
+
+
+## Task 10 deployment security note
+
+The application container now runs as UID/GID 10001. Compose further applies a read-only root filesystem, drops all Linux capabilities, enables `no-new-privileges`, and provides only a small writable `/tmp` tmpfs. CI checks the built runtime image's configured user.
+
+The API no longer runs migrations during startup. Compose provisions separate `iam_migrator`, `iam_runtime`, and `iam_operator` roles; a one-shot migration container uses the migration credential, the API receives only the restricted runtime credential, and this offline binary uses the restricted operator credential. The PostgreSQL bootstrap superuser is not passed to any application container. See [Database Operations](database-operations.md).

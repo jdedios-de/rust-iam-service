@@ -100,7 +100,7 @@ impl RefreshTokenGenerator for FakeRefreshTokenGenerator {
 struct FakeTokenIssuer;
 
 impl TokenIssuer for FakeTokenIssuer {
-    fn issue(&self, _: Uuid, _: Uuid) -> Result<String, TokenIssuerError> {
+    fn issue(&self, _: Uuid, _: Uuid, _: i64) -> Result<String, TokenIssuerError> {
         Ok("fake-access-token".to_string())
     }
 }
@@ -126,6 +126,14 @@ impl RefreshTokenRepository for FakeRefreshTokenRepository {
     async fn save(&self, token: &RefreshToken) -> Result<(), RefreshTokenRepositoryError> {
         self.tokens.lock().unwrap().push(token.clone());
         Ok(())
+    }
+
+    async fn save_if_identity_version(
+        &self,
+        token: &RefreshToken,
+        _expected_auth_version: i64,
+    ) -> Result<(), RefreshTokenRepositoryError> {
+        self.save(token).await
     }
 
     async fn find_by_hash(

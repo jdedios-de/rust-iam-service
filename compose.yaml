@@ -74,11 +74,41 @@ services:
       - proxy_network
     restart: unless-stopped
 
+  migrate:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    command: ["/app/iam_migrate"]
+    user: "10001:10001"
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=16m
+    environment:
+      MIGRATOR_DATABASE_URL: ${MIGRATOR_DATABASE_URL}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - database_network
+    restart: "no"
+
   app:
     build:
       context: .
       dockerfile: Dockerfile
     container_name: rust-iam-service
+    user: "10001:10001"
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=16m
     expose:
       - "8000"
     environment:
@@ -102,6 +132,8 @@ services:
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
       OTEL_EXPORTER_OTLP_PROTOCOL: grpc
     depends_on:
+      migrate:
+        condition: service_completed_successfully
       postgres:
         condition: service_healthy
       redis:
@@ -126,6 +158,9 @@ services:
       POSTGRES_DB: rust_iam
       POSTGRES_USER: iam_user
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      IAM_MIGRATOR_DB_PASSWORD: ${IAM_MIGRATOR_DB_PASSWORD}
+      IAM_RUNTIME_DB_PASSWORD: ${IAM_RUNTIME_DB_PASSWORD}
+      IAM_OPERATOR_DB_PASSWORD: ${IAM_OPERATOR_DB_PASSWORD}
     ports:
       - "127.0.0.1:5433:5432"
     healthcheck:
@@ -136,6 +171,7 @@ services:
       start_period: 10s
     volumes:
       - postgres_data:/var/lib/postgresql/data
+      - ./scripts/postgres/01-create-app-roles.sh:/docker-entrypoint-initdb.d/01-create-app-roles.sh:ro
     networks:
       - database_network
       - postgres_host_network

@@ -18,6 +18,7 @@ use rust_iam_service::{
         registration_transaction::PostgresRegistrationTransaction,
     },
 };
+use std::str::FromStr;
 use uuid::Uuid;
 
 async fn register_identity(pool: &sqlx::PgPool, label: &str) -> Uuid {
@@ -39,33 +40,73 @@ async fn register_identity(pool: &sqlx::PgPool, label: &str) -> Uuid {
 async fn platform_admin_break_glass_boundaries_are_enforced() {
     dotenvy::from_filename(".env.test").expect("Could not load .env.test");
     let database_url = std::env::var("DATABASE_URL").expect("DATABASE_URL must be configured");
-    let pool = rust_iam_service::infrastructure::persistence::postgres::connection::create_connection_pool(&database_url)
+
+    // Give this test its own schema so bootstrap state from other tests or
+    // previous local runs cannot affect the one-time administrator setup.
+    let admin_pool =
+        rust_iam_service::infrastructure::persistence::postgres::connection::create_connection_pool(
+            &database_url,
+        )
         .await
         .expect("Could not connect to PostgreSQL");
+    let schema = format!("platform_admin_test_{}", Uuid::new_v4().simple());
+    sqlx::query(&format!("CREATE SCHEMA {schema}"))
+        .execute(&admin_pool)
+        .await
+        .expect("Could not create isolated platform-admin test schema");
+
+    let connect_options = sqlx::postgres::PgConnectOptions::from_str(&database_url)
+        .expect("DATABASE_URL should be a valid PostgreSQL connection string")
+        .options([("search_path", format!("{schema},public"))]);
+    let pool = sqlx::postgres::PgPoolOptions::new()
+        .max_connections(10)
+        .connect_with(connect_options)
+        .await
+        .expect("Could not connect to isolated platform-admin test schema");
+
     sqlx::migrate!("./migrations")
         .run(&pool)
         .await
-        .expect("Could not run migrations");
+        .expect("Could not run migrations in isolated test schema");
+
+    // Production SECURITY DEFINER functions pin their search_path to public.
+    // This test deliberately installs the schema into a unique isolated schema,
+    // so point its schema-local functions at that schema rather than public.
+    sqlx::query(&format!(
+        "ALTER FUNCTION {schema}.create_default_membership_and_user_role(UUID) SET search_path = {schema}, pg_temp"
+    ))
+    .execute(&pool)
+    .await
+    .expect("configure isolated registration function search path");
+    sqlx::query(&format!(
+        "ALTER FUNCTION {schema}.reactivate_membership_with_user_role(UUID, UUID, UUID) SET search_path = {schema}, pg_temp"
+    ))
+    .execute(&pool)
+    .await
+    .expect("configure isolated membership function search path");
+    sqlx::query(&format!(
+        "ALTER FUNCTION {schema}.accept_invitation_membership(UUID, BIGINT, UUID, BYTEA, TEXT) SET search_path = {schema}, pg_temp"
+    ))
+    .execute(&pool)
+    .await
+    .expect("configure isolated invitation function search path");
 
     let first_admin = register_identity(&pool, "platform-first").await;
     let second_admin = register_identity(&pool, "platform-second").await;
     let tenant_admin = register_identity(&pool, "tenant-admin").await;
     let inactive_identity = register_identity(&pool, "inactive-target").await;
 
+    let operator = format!("task-10-test-{}", Uuid::new_v4());
     let operations =
         PlatformAdministration::new(PostgresPlatformAdministrationRepository::new(pool.clone()));
 
     operations
-        .bootstrap_first_administrator(
-            first_admin,
-            "task-10-test",
-            "integration test initial bootstrap",
-        )
+        .bootstrap_first_administrator(first_admin, &operator, "integration test initial bootstrap")
         .await
         .expect("the first administrator should bootstrap successfully");
 
     let repeated_bootstrap = operations
-        .bootstrap_first_administrator(second_admin, "task-10-test", "bootstrap replay attempt")
+        .bootstrap_first_administrator(second_admin, &operator, "bootstrap replay attempt")
         .await;
     assert!(matches!(
         repeated_bootstrap,
@@ -121,16 +162,12 @@ async fn platform_admin_break_glass_boundaries_are_enforced() {
     ));
 
     operations
-        .grant_administrator(
-            second_admin,
-            "task-10-test",
-            "second platform administrator",
-        )
+        .grant_administrator(second_admin, &operator, "second platform administrator")
         .await
         .expect("a second administrator should be grantable");
 
     let duplicate_grant = operations
-        .grant_administrator(second_admin, "task-10-test", "duplicate grant attempt")
+        .grant_administrator(second_admin, &operator, "duplicate grant attempt")
         .await;
     assert!(matches!(
         duplicate_grant,
@@ -140,7 +177,7 @@ async fn platform_admin_break_glass_boundaries_are_enforced() {
     operations
         .revoke_administrator(
             first_admin,
-            "task-10-test",
+            &operator,
             "rotate initial platform administrator",
         )
         .await
@@ -149,7 +186,7 @@ async fn platform_admin_break_glass_boundaries_are_enforced() {
     let last_admin_revoke = operations
         .revoke_administrator(
             second_admin,
-            "task-10-test",
+            &operator,
             "must preserve one active platform administrator",
         )
         .await;
@@ -159,11 +196,7 @@ async fn platform_admin_break_glass_boundaries_are_enforced() {
     ));
 
     operations
-        .grant_administrator(
-            first_admin,
-            "task-10-test",
-            "re-grant after explicit revocation",
-        )
+        .grant_administrator(first_admin, &operator, "re-grant after explicit revocation")
         .await
         .expect("a revoked administrator may be explicitly granted again");
 
@@ -175,7 +208,7 @@ async fn platform_admin_break_glass_boundaries_are_enforced() {
     let inactive_grant = operations
         .grant_administrator(
             inactive_identity,
-            "task-10-test",
+            &operator,
             "inactive identities must not receive platform access",
         )
         .await;
@@ -189,15 +222,16 @@ async fn platform_admin_break_glass_boundaries_are_enforced() {
         .await
         .expect("database principal should be available");
     let audit_count: i64 = sqlx::query_scalar(
-        r#"SELECT COUNT(*) FROM security_audit_log
+        r#"SELECT COUNT(*) FROM public.security_audit_log
            WHERE event_type IN (
                'platform_administrator.bootstrap',
                'platform_administrator.break_glass_granted',
                'platform_administrator.break_glass_revoked'
            )
-             AND details ->> 'operator' = 'task-10-test'
-             AND details ->> 'database_principal' = $1"#,
+             AND details ->> 'operator' = $1
+             AND details ->> 'database_principal' = $2"#,
     )
+    .bind(&operator)
     .bind(database_principal)
     .fetch_one(&pool)
     .await
@@ -208,4 +242,9 @@ async fn platform_admin_break_glass_boundaries_are_enforced() {
     );
 
     pool.close().await;
+    sqlx::query(&format!("DROP SCHEMA {schema} CASCADE"))
+        .execute(&admin_pool)
+        .await
+        .expect("Could not remove isolated platform-admin test schema");
+    admin_pool.close().await;
 }

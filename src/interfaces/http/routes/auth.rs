@@ -368,20 +368,50 @@ pub async fn verify_token(
         )
     })?;
 
-    match state.token_verifier.verify(token) {
-        Ok(verified) => Ok(Json(VerifyTokenResponse {
-            valid: true,
-            identity_id: verified.identity_id,
-            user_id: verified.user_id,
-        })),
-
-        Err(_) => Err((
+    let verified = state.token_verifier.verify(token).map_err(|_| {
+        (
             Status::Unauthorized,
             Json(ApiError {
                 error: "Invalid or expired access token".to_string(),
             }),
-        )),
-    }
+        )
+    })?;
+
+    // Signature and expiry are not sufficient: verify that the identity is
+    // still active and that the token's subject mapping has not changed.
+    let identity = state
+        .identity_repository
+        .find_by_id(&crate::domain::value_objects::identity_id::IdentityId::new(
+            verified.identity_id,
+        ))
+        .await
+        .map_err(|_| {
+            (
+                Status::ServiceUnavailable,
+                Json(ApiError {
+                    error: "Authentication service unavailable".to_string(),
+                }),
+            )
+        })?
+        .filter(|identity| {
+            identity.can_authenticate()
+                && identity.user_id().as_uuid() == verified.user_id
+                && identity.auth_version() == verified.auth_version
+        })
+        .ok_or_else(|| {
+            (
+                Status::Unauthorized,
+                Json(ApiError {
+                    error: "Invalid or expired access token".to_string(),
+                }),
+            )
+        })?;
+
+    Ok(Json(VerifyTokenResponse {
+        valid: true,
+        identity_id: identity.id().as_uuid(),
+        user_id: identity.user_id().as_uuid(),
+    }))
 }
 
 #[utoipa::path(
@@ -650,10 +680,41 @@ pub async fn change_password(
             }
         };
         let identity_id = verified.identity_id;
+        let identity_is_active = match state
+            .identity_repository
+            .find_by_id(&crate::domain::value_objects::identity_id::IdentityId::new(
+                identity_id,
+            ))
+            .await
+        {
+            Ok(Some(identity)) => {
+                identity.can_authenticate()
+                    && identity.user_id().as_uuid() == verified.user_id
+                    && identity.auth_version() == verified.auth_version
+            }
+            Ok(None) => false,
+            Err(_) => {
+                return Err((
+                    Status::ServiceUnavailable,
+                    Json(ApiError {
+                        error: "Authentication service unavailable".to_string(),
+                    }),
+                ));
+            }
+        };
+        if !identity_is_active {
+            return Err((
+                Status::Unauthorized,
+                Json(ApiError {
+                    error: "Invalid or expired access token".to_string(),
+                }),
+            ));
+        }
         let command = ChangePasswordCommand {
             identity_id,
             current_password: request.current_password.clone(),
             new_password: request.new_password.clone(),
+            expected_auth_version: verified.auth_version,
         };
         match state.change_password.execute(command).await {
             Ok(()) => {
@@ -699,6 +760,23 @@ pub async fn change_password(
                     Status::BadRequest,
                     Json(ApiError {
                         error: "New password must contain at least 12 characters".to_string(),
+                    }),
+                ))
+            }
+            Err(ChangePasswordError::IdentityChanged) => {
+                record_auth_audit_event(
+                    state,
+                    "identity.password.change_failed",
+                    Some(identity_id),
+                    Some(identity_id),
+                    &request_id,
+                    serde_json::json!({"reason": "invalid_access_token"}),
+                )
+                .await;
+                Err((
+                    Status::Unauthorized,
+                    Json(ApiError {
+                        error: "Invalid or expired access token".to_string(),
                     }),
                 ))
             }

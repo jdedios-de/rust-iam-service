@@ -5,6 +5,7 @@ use uuid::Uuid;
 pub struct VerifiedToken {
     pub identity_id: Uuid,
     pub user_id: Uuid,
+    pub auth_version: i64,
 }
 
 #[derive(Debug, Error)]
