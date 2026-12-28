@@ -182,6 +182,22 @@ jobs:
       - name: Verify runtime and operator database privileges
         run: sh scripts/postgres/verify-role-privileges.sh
 
+
+      - name: Simulate existing-volume role re-provisioning and grant restoration
+        env:
+          POSTGRES_USER: iam_user
+          POSTGRES_DB: rust_iam
+          PGHOST: 127.0.0.1
+          PGPASSWORD: iam_user_password
+          IAM_MIGRATOR_DB_PASSWORD: iam_migrator_password
+          IAM_RUNTIME_DB_PASSWORD: iam_runtime_password
+          IAM_OPERATOR_DB_PASSWORD: iam_operator_password
+        run: |
+          sh scripts/postgres/01-create-app-roles.sh
+          psql "$DATABASE_URL" --no-psqlrc --set=ON_ERROR_STOP=1 --file migrations/20261228100000_reapply_runtime_operator_privileges.sql
+          sh scripts/postgres/verify-role-privileges.sh
+          RUST_TEST_THREADS=1 cargo test --locked --test runtime_role_integration
+
       - name: Validate Docker Compose configuration
         run: docker compose --env-file .env.example config --quiet
 
