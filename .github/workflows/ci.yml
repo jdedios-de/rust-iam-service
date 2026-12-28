@@ -100,6 +100,9 @@ jobs:
           ALTER DEFAULT PRIVILEGES FOR ROLE iam_migrator IN SCHEMA public GRANT SELECT ON TABLES TO iam_runtime;
           ALTER DEFAULT PRIVILEGES FOR ROLE iam_migrator IN SCHEMA public GRANT USAGE ON SEQUENCES TO iam_runtime;
           ALTER DEFAULT PRIVILEGES FOR ROLE iam_migrator IN SCHEMA public GRANT EXECUTE ON FUNCTIONS TO iam_operator;
+          ALTER DEFAULT PRIVILEGES FOR ROLE iam_user IN SCHEMA public GRANT SELECT ON TABLES TO iam_runtime;
+          ALTER DEFAULT PRIVILEGES FOR ROLE iam_user IN SCHEMA public GRANT USAGE ON SEQUENCES TO iam_runtime;
+          ALTER DEFAULT PRIVILEGES FOR ROLE iam_user IN SCHEMA public GRANT EXECUTE ON FUNCTIONS TO iam_operator;
           GRANT SELECT, INSERT ON public.legacy_privilege_probe TO iam_runtime;
           GRANT UPDATE (id) ON public.legacy_privilege_probe TO iam_operator;
           GRANT USAGE, SELECT ON SEQUENCE public.legacy_privilege_probe_seq TO iam_runtime;
@@ -145,6 +148,21 @@ jobs:
           CREATE FUNCTION public.legacy_default_privilege_fn()
           RETURNS INTEGER LANGUAGE SQL AS 'SELECT 3';
           REVOKE ALL ON FUNCTION public.legacy_default_privilege_fn() FROM PUBLIC;
+          SQL
+
+      - name: Verify bootstrap-owner default privileges are normalized
+        env:
+          POSTGRES_USER: iam_user
+          POSTGRES_DB: rust_iam
+          PGHOST: 127.0.0.1
+          PGPASSWORD: iam_user_password
+        run: |
+          psql --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" --set=ON_ERROR_STOP=1 <<'SQL'
+          CREATE TABLE public.legacy_bootstrap_default_privilege_probe (id UUID PRIMARY KEY);
+          CREATE SEQUENCE public.legacy_bootstrap_default_privilege_seq;
+          CREATE FUNCTION public.legacy_bootstrap_default_privilege_fn()
+          RETURNS INTEGER LANGUAGE SQL AS 'SELECT 4';
+          REVOKE ALL ON FUNCTION public.legacy_bootstrap_default_privilege_fn() FROM PUBLIC;
           SQL
 
       - name: Install Rust toolchain
