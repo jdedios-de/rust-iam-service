@@ -7,10 +7,10 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::Arc;
 use uuid::Uuid;
 
-use rust_iam_service::application::ports::password_hasher::PasswordHasher;
 use rust_iam_service::application::ports::auth_rate_limiter::{
     AuthRateLimitScope, AuthRateLimiter, AuthRateLimiterError,
 };
+use rust_iam_service::application::ports::password_hasher::PasswordHasher;
 use rust_iam_service::application::use_cases::{
     authenticate_identity::{AuthenticateIdentity, AuthenticationTokenDependencies},
     change_password::ChangePassword,
@@ -24,8 +24,7 @@ use rust_iam_service::infrastructure::{
     audit_log::AuditLogger,
     persistence::postgres::{
         authorization_repository::PostgresAuthorizationRepository,
-        connection::create_connection_pool,
-        identity_repository::PostgresIdentityRepository,
+        connection::create_connection_pool, identity_repository::PostgresIdentityRepository,
         invitation_repository::PostgresInvitationRepository,
         membership_administration_repository::PostgresMembershipAdministrationRepository,
         password_credential_repository::PostgresPasswordCredentialRepository,
@@ -38,19 +37,15 @@ use rust_iam_service::infrastructure::{
         argon2_password_hasher::Argon2PasswordHasher,
         invitation_payload_cipher::InvitationPayloadCipher,
         invitation_token_generator::SecureInvitationTokenGenerator,
-        jwt_token_issuer::JwtTokenIssuer,
-        jwt_token_verifier::JwtTokenVerifier,
+        jwt_token_issuer::JwtTokenIssuer, jwt_token_verifier::JwtTokenVerifier,
         refresh_token_generator::SecureRefreshTokenGenerator,
     },
 };
 use rust_iam_service::interfaces::http::{
-    app_state::AppState,
-    build_rocket,
-    client_ip::build_client_ip_config,
+    app_state::AppState, build_rocket, client_ip::build_client_ip_config,
 };
 
-const TEST_REMOTE: SocketAddr =
-    SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 8123);
+const TEST_REMOTE: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 8123);
 
 struct AllowAllRateLimiter;
 
@@ -189,11 +184,14 @@ async fn runtime_role_can_register_login_refresh_and_change_password() {
         .post("/api/v1/auth/register")
         .remote(TEST_REMOTE)
         .header(ContentType::JSON)
-        .body(json!({
-            "user_id": user_id,
-            "email": email,
-            "password": initial_password
-        }).to_string())
+        .body(
+            json!({
+                "user_id": user_id,
+                "email": email,
+                "password": initial_password
+            })
+            .to_string(),
+        )
         .dispatch()
         .await;
     assert_eq!(
@@ -210,9 +208,8 @@ async fn runtime_role_can_register_login_refresh_and_change_password() {
         .dispatch()
         .await;
     assert_eq!(login.status(), Status::Ok, "runtime login should work");
-    let login_body: Value =
-        serde_json::from_str(&login.into_string().await.expect("login body"))
-            .expect("valid login JSON");
+    let login_body: Value = serde_json::from_str(&login.into_string().await.expect("login body"))
+        .expect("valid login JSON");
     let first_refresh_token = login_body["refresh_token"]
         .as_str()
         .expect("refresh token")
@@ -247,10 +244,13 @@ async fn runtime_role_can_register_login_refresh_and_change_password() {
             "Authorization",
             format!("Bearer {refreshed_access_token}"),
         ))
-        .body(json!({
-            "current_password": initial_password,
-            "new_password": new_password
-        }).to_string())
+        .body(
+            json!({
+                "current_password": initial_password,
+                "new_password": new_password
+            })
+            .to_string(),
+        )
         .dispatch()
         .await;
     assert_eq!(
@@ -259,12 +259,11 @@ async fn runtime_role_can_register_login_refresh_and_change_password() {
         "runtime password change and refresh revocation should work"
     );
 
-    let auth_version: i64 =
-        sqlx::query_scalar("SELECT auth_version FROM identities WHERE id = $1")
-            .bind(identity_id)
-            .fetch_one(&migrator_pool)
-            .await
-            .expect("read identity version using migrator connection");
+    let auth_version: i64 = sqlx::query_scalar("SELECT auth_version FROM identities WHERE id = $1")
+        .bind(identity_id)
+        .fetch_one(&migrator_pool)
+        .await
+        .expect("read identity version using migrator connection");
     assert_eq!(auth_version, 2);
 
     let active_sessions: i64 = sqlx::query_scalar(
@@ -302,12 +301,14 @@ async fn runtime_role_can_register_login_refresh_and_change_password() {
         "new password should authenticate"
     );
 
-    let audit_chain_valid: bool =
-        sqlx::query_scalar("SELECT verify_security_audit_chain()")
-            .fetch_one(&migrator_pool)
-            .await
-            .expect("verify audit chain");
-    assert!(audit_chain_valid, "runtime audit appends must preserve the chain");
+    let audit_chain_valid: bool = sqlx::query_scalar("SELECT verify_security_audit_chain()")
+        .fetch_one(&migrator_pool)
+        .await
+        .expect("verify audit chain");
+    assert!(
+        audit_chain_valid,
+        "runtime audit appends must preserve the chain"
+    );
 
     runtime_pool.close().await;
     migrator_pool.close().await;
