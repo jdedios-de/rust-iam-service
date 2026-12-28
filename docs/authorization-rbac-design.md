@@ -1,7 +1,7 @@
 # Authorization and RBAC: design and implementation
 
-**Status:** v1 foundation implemented (Tasks 1–9); production hardening and selected capabilities remain future work.  
-**Implementation baseline:** main, including PRs #32–#43.  
+**Status:** v1 foundation and Task 10 security hardening implemented (Tasks 1–10); selected product capabilities and deployment-readiness work remain future work.  
+**Implementation baseline:** main through PR #46 (merge commit bf1a2f16c3056e597ab3048b0b325dc8260c635d).  
 **Scope:** tenant-aware authorization, organization membership, invitations, email delivery, platform administration, and protected HTTP routes.
 
 This document records the approved architecture and the implementation state. It is not a claim that every originally proposed capability is exposed over HTTP. The code, migrations, tests, and [Protected API v1](protected-api-v1.md) define current behavior.
@@ -19,6 +19,7 @@ This document records the approved architecture and the implementation state. It
 | 7 | Email port, Brevo SMTP adapter, encrypted transactional outbox, in-process worker | Complete |
 | 8 | Failed-delivery retry/retention operations, operational metrics, controlled platform-admin bootstrap/break-glass | Complete |
 | 9 | Protected routes, OpenAPI documentation, integration tests, operational documentation | Complete |
+| 10 | Security hardening: access-token versioning, invitation abuse limits, fenced outbox leases, non-root container, and PostgreSQL privilege separation | Complete |
 
 ### Implemented capabilities
 
@@ -222,29 +223,13 @@ Role assignment, role-permission mapping changes, platform-admin bootstrap/grant
 
 ## 14. Remaining work
 
-The completed v1 foundation does not resolve every future product/operations question. Remaining work includes:
-1. Security review and additional abuse-case testing.
-2. Define permitted self-profile fields and a safe email-change verification flow before exposing profile updates.
-3. Decide whether role assignment/permission mapping needs an authenticated operator API in a later version; currently platform-admin operations remain offline.
-4. Define any organization-wide suspension workflow and associated operator permissions.
-5. Production secrets management, encryption-key rotation, sender/domain verification, and deployment controls.
-6. Backup/restore, audit retention, alert notification, and incident-response procedures.
-7. Evaluate PostgreSQL row-level security with the actual connection-pooling and tenant-context model before introducing it.
+The approved v1 authorization foundation and Task 10 security hardening are implemented. The following items are deliberately outside the completed implementation scope and should be considered only when a concrete product or deployment need exists:
 
-The original nine-step implementation sequence is complete. Future work should be tracked separately from those completed tasks.
+1. Define permitted self-profile fields and a safe email-change verification flow before exposing profile updates.
+2. Add password reset and account recovery as separate authenticated workflows.
+3. Decide whether role assignment or permission mapping needs a protected operator interface; v1 keeps platform-administrator operations offline.
+4. Define any organization-wide lifecycle administration and associated operator permissions.
+5. Complete environment-specific production readiness, including PostgreSQL fresh-volume and existing-volume rehearsal, secret/key management, independent audit anchoring, backup/restore, TLS, alert delivery, and incident response.
+6. Evaluate PostgreSQL row-level security only as a deliberate defense-in-depth design change with the actual connection-pooling and tenant-context model.
 
-
-## Task 10 security review notes
-
-The application runtime container is hardened to run as a non-root UID/GID with dropped Linux capabilities, `no-new-privileges`, and a read-only root filesystem in Compose. CI verifies the runtime image user.
-
-The following items remain production-hardening requirements and must not be interpreted as completed merely because the application-level security tests pass:
-
-- Split PostgreSQL migration ownership from the runtime application's database privileges. The current startup path runs SQLx migrations through the configured application pool, and the Compose bootstrap account is a PostgreSQL superuser. A separate migration runner and restricted runtime pool are required before production.
-- Access-token invalidation is implemented with an identity `auth_version` claim checked against PostgreSQL on authenticated routes. Password changes and every identity status transition increment the version transactionally with refresh-token revocation; reactivation cannot revive pre-lock tokens. Login session persistence checks that the version has not changed since password verification. See [Protected API v1](protected-api-v1.md).
-- Add account-aware rate limiting and invitation creation quotas in addition to the existing client-IP limits.
-- Treat email outbox delivery as at-least-once. SMTP cannot provide exactly-once delivery; a crash after provider acceptance may cause a duplicate, and revocation may race with a message already claimed by a worker.
-- Configure external audit-chain export/anchoring and independently administered immutable retention for production.
-- Establish production key rotation, backup/restore, secret distribution, database access auditing, TLS ingress, and incident-response procedures.
-
-These are explicit residual risks and deployment gates, not claims that the current v1 implementation already provides those controls.
+The Task 10 controls are implemented in main; their remaining deployment prerequisites and accepted risks are tracked in [Task 10 Security Review](task-10-security-review.md). The IAM feature scope is frozen until one of these concrete needs is approved.
