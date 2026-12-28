@@ -1,5 +1,7 @@
 # Rust IAM Service
 
+<img width="1536" height="1024" alt="image" src="https://github.com/user-attachments/assets/abac083c-5300-4bbf-a8a8-f1706da4bc29" />
+
 A backend Identity and Access Management REST API built with **Rust, Rocket, PostgreSQL, SQLx and Redis**, following Clean Architecture principles.
 
 The service implements identity registration and authentication, tenant-aware authorization, organization memberships, invitations, invitation email delivery, platform-administrator operations, audit logging, and observability.
