@@ -211,7 +211,7 @@ BEGIN
             role_name
         );
         EXECUTE format(
-            'ALTER DEFAULT PRIVILEGES FOR ROLE iam_migrator IN SCHEMA public REVOKE ALL ON ROUTINES FROM %I',
+            'ALTER DEFAULT PRIVILEGES FOR ROLE iam_migrator IN SCHEMA public REVOKE ALL ON FUNCTIONS FROM %I',
             role_name
         );
     END LOOP;

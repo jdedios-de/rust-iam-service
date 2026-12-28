@@ -74,6 +74,13 @@ jobs:
         run: |
           psql --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" --set=ON_ERROR_STOP=1 <<'SQL'
           CREATE EXTENSION IF NOT EXISTS pgcrypto;
+          -- Simulate an existing volume where application roles were previously
+          -- created with excessive cluster privileges and inherited memberships.
+          CREATE ROLE iam_role_privilege_fixture NOLOGIN CREATEDB CREATEROLE;
+          CREATE ROLE iam_role_member_fixture NOLOGIN;
+          CREATE ROLE iam_migrator LOGIN SUPERUSER CREATEDB CREATEROLE REPLICATION BYPASSRLS INHERIT PASSWORD 'iam_migrator_password';
+          CREATE ROLE iam_runtime LOGIN SUPERUSER CREATEDB CREATEROLE REPLICATION BYPASSRLS INHERIT PASSWORD 'iam_runtime_password';
+          CREATE ROLE iam_operator LOGIN SUPERUSER CREATEDB CREATEROLE REPLICATION BYPASSRLS INHERIT PASSWORD 'iam_operator_password';
           CREATE TABLE public.legacy_ownership_probe (id UUID PRIMARY KEY);
           CREATE FUNCTION public.legacy_ownership_probe_fn()
           RETURNS INTEGER LANGUAGE SQL AS 'SELECT 1';
@@ -88,18 +95,11 @@ jobs:
           RETURNS INTEGER LANGUAGE SQL AS 'SELECT 2';
           ALTER FUNCTION public.legacy_operator_owned_probe_fn() OWNER TO iam_operator;
 
-          -- Simulate an existing volume where application roles were previously
-          -- created with excessive cluster privileges and inherited memberships.
-          CREATE ROLE iam_role_privilege_fixture NOLOGIN CREATEDB CREATEROLE;
-          CREATE ROLE iam_role_member_fixture NOLOGIN;
-          CREATE ROLE iam_migrator LOGIN SUPERUSER CREATEDB CREATEROLE REPLICATION BYPASSRLS INHERIT PASSWORD 'iam_migrator_password';
-          CREATE ROLE iam_runtime LOGIN SUPERUSER CREATEDB CREATEROLE REPLICATION BYPASSRLS INHERIT PASSWORD 'iam_runtime_password';
-          CREATE ROLE iam_operator LOGIN SUPERUSER CREATEDB CREATEROLE REPLICATION BYPASSRLS INHERIT PASSWORD 'iam_operator_password';
           GRANT iam_role_privilege_fixture TO iam_migrator, iam_runtime, iam_operator;
           GRANT iam_runtime TO iam_role_member_fixture;
           ALTER DEFAULT PRIVILEGES FOR ROLE iam_migrator IN SCHEMA public GRANT SELECT ON TABLES TO iam_runtime;
           ALTER DEFAULT PRIVILEGES FOR ROLE iam_migrator IN SCHEMA public GRANT USAGE ON SEQUENCES TO iam_runtime;
-          ALTER DEFAULT PRIVILEGES FOR ROLE iam_migrator IN SCHEMA public GRANT EXECUTE ON ROUTINES TO iam_operator;
+          ALTER DEFAULT PRIVILEGES FOR ROLE iam_migrator IN SCHEMA public GRANT EXECUTE ON FUNCTIONS TO iam_operator;
           GRANT SELECT, INSERT ON public.legacy_privilege_probe TO iam_runtime;
           GRANT UPDATE (id) ON public.legacy_privilege_probe TO iam_operator;
           GRANT USAGE, SELECT ON SEQUENCE public.legacy_privilege_probe_seq TO iam_runtime;
