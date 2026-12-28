@@ -1,8 +1,9 @@
 # Task 10 security review and production-readiness findings
 
-**Review target:** PR #46, including the follow-up database privilege separation changes  
+**Review target:** PR #46, merged into main on 2026-12-28  
+**Merge commit:** bf1a2f16c3056e597ab3048b0b325dc8260c635d  
 **Review type:** code, migration, container, CI, and operational-documentation review with targeted remediation  
-**Disposition:** the original database privilege blocker has been addressed in code by separating migration, runtime, and operator credentials. The new path still requires local validation against both a fresh and an existing PostgreSQL volume. Invitation actor/organization rate limits, transactional pending-invitation quotas, and fenced/renewed outbox leases have been implemented in this PR. Independent audit/operational controls remain deployment requirements. The service is **not yet production-ready**.
+**Disposition:** Task 10 security remediation is implemented and merged. The database privilege split and its CI coverage are in main; a local Compose rehearsal against a fresh volume and a copy of an existing volume is still required before deployment. Invitation actor/organization rate limits, transactional pending-invitation quotas, and fenced/renewed outbox leases are implemented. Independent audit and operational controls remain deployment requirements. The service is **not yet production-ready**.
 
 This document distinguishes implemented controls from residual risks. A green CI run proves that the configured build, lint, test, and container checks pass; it does not prove that production database privileges, secret distribution, backup recovery, or external audit retention are correctly configured.
 
@@ -21,13 +22,13 @@ This document distinguishes implemented controls from residual risks. A green CI
 
 ### HIGH — Database privilege separation requires deployment validation
 
-The original startup path used the API pool to run migrations with the Compose PostgreSQL bootstrap superuser. PR #46 now adds a dedicated `iam_migrate` binary and one-shot Compose migration service, removes migration execution from API startup, provisions separate `iam_migrator`, `iam_runtime`, and `iam_operator` roles, and grants the runtime/operator roles narrowly scoped table and column privileges. Existing-volume provisioning also transfers application objects formerly owned by runtime/operator accounts to `iam_migrator`, clears their direct table, column, sequence, and routine grants plus global and schema-scoped default ACLs for the bootstrap, migration, former runtime, and former operator object owners, and the forward migration `20261228100000_reapply_runtime_operator_privileges.sql` reapplies the explicit allow-list. The API receives only `DATABASE_URL` for `iam_runtime`; migration and break-glass URLs are not passed into the API container. Registration, membership reactivation, and invitation acceptance now use narrow `SECURITY DEFINER` functions that validate the applicable actor or invitation and assign USER only; the runtime role cannot directly insert membership or role-assignment rows or update role assignments.
+The original startup path used the API pool to run migrations with the Compose PostgreSQL bootstrap superuser. PR #46 added a dedicated `iam_migrate` binary and one-shot Compose migration service, removes migration execution from API startup, provisions separate `iam_migrator`, `iam_runtime`, and `iam_operator` roles, and grants the runtime/operator roles narrowly scoped table and column privileges. Existing-volume provisioning also transfers application objects formerly owned by runtime/operator accounts to `iam_migrator`, clears their direct table, column, sequence, and routine grants plus global and schema-scoped default ACLs for the bootstrap, migration, former runtime, and former operator object owners, and the forward migration `20261228100000_reapply_runtime_operator_privileges.sql` reapplies the explicit allow-list. The API receives only `DATABASE_URL` for `iam_runtime`; migration and break-glass URLs are not passed into the API container. Registration, membership reactivation, and invitation acceptance now use narrow `SECURITY DEFINER` functions that validate the applicable actor or invitation and assign USER only; the runtime role cannot directly insert membership or role-assignment rows or update role assignments.
 
 **Residual impact:** a compromised API process can still affect identity, credential, session, membership, invitation, and outbox data. The split removes schema ownership and direct control over platform-admin grants, role-permission mappings, migration metadata, and audit rows from the runtime role. The separate migration and operator credentials remain high-value deployment secrets.
 
 **Validation required outside CI:** start from a clean test volume and confirm Compose role creation, migrations, and API startup; then validate the upgrade path against a copy of an existing volume without deleting it. Confirm the offline operator binary completes bootstrap/grant/revoke and failed-outbox retry operations with `iam_operator` only. CI now seeds legacy overprivileged roles, direct table/column/sequence/routine grants, and runtime/operator-owned objects before provisioning; it verifies the cleanup, ownership transfer, and resulting allow-list. A dedicated end-to-end HTTP integration test also runs registration, login, refresh rotation, and password change through `iam_runtime`. CI additionally re-runs role provisioning against the already-migrated database, replays the forward grant migration, and repeats the runtime HTTP workflow. These checks do not replace a Compose fresh-volume run or a copied existing-volume upgrade rehearsal.
 
-**Status:** automated legacy-grant cleanup and runtime-role end-to-end checks added in PR #46; local Compose fresh-volume and existing-volume upgrade validation remain required before deployment.
+**Status:** automated legacy-grant cleanup and runtime-role end-to-end checks are merged in main; local Compose fresh-volume and existing-volume upgrade validation remain required before deployment.
 
 ### MEDIUM — Authentication limits remain IP-only; invitation creation is layered
 
@@ -69,11 +70,11 @@ The approved v1 design uses explicit organization predicates and a server-loaded
 
 ## 3. Recommended completion order
 
-1. **Validate the migration/runtime/operator privilege split.** The implementation is now in PR #46; verify clean-volume initialization, existing-volume provisioning, migrations, and least-privilege behavior.
+1. **Validate the migration/runtime/operator privilege split in the target deployment environment.** The implementation is merged in main; rehearse clean-volume initialization, existing-volume provisioning, migrations, and least-privilege behavior against disposable or copied data.
 2. Tune the new actor/organization invitation limits from observed production traffic; decide separately whether login/password operations need account-aware limits.
 3. Configure independent audit anchoring, verification alerts, secrets management, backup/restore, and incident-response operations in the target deployment environment.
 4. Revisit RLS only as a deliberate follow-up design decision.
 
 ## 4. Merge and deployment decision
 
-PR #46 should remain a draft until the database privilege split is validated, the outbox and rate-limit findings are either remediated or explicitly accepted, and exact-head CI is green. Even after merge, production deployment must remain blocked until the independent audit anchoring, secrets, backup/restore, TLS, alerting, and incident-response controls in sections 2 and 3 are configured and verified.
+PR #46 is merged; Task 10 is complete in main. The merge does not certify the service for production. Keep production deployment blocked until the fresh-volume and existing-volume database rehearsals are completed and the independent audit anchoring, secrets/key management, backup/restore, TLS, alerting, and incident-response controls in sections 2 and 3 are configured and verified. The accepted at-least-once email-delivery behavior and current IP-only authentication limits should be reviewed against the intended deployment's risk and traffic profile.
