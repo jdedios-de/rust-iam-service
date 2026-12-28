@@ -171,6 +171,7 @@ $ownership$;
 DO $object_privilege_cleanup$
 DECLARE
     role_name TEXT;
+    owner_name TEXT;
     column_grant RECORD;
 BEGIN
     FOREACH role_name IN ARRAY ARRAY['iam_runtime', 'iam_operator']
@@ -202,18 +203,43 @@ BEGIN
             'REVOKE ALL PRIVILEGES ON ALL ROUTINES IN SCHEMA public FROM %I CASCADE',
             role_name
         );
-        EXECUTE format(
-            'ALTER DEFAULT PRIVILEGES FOR ROLE iam_migrator IN SCHEMA public REVOKE ALL ON TABLES FROM %I',
-            role_name
-        );
-        EXECUTE format(
-            'ALTER DEFAULT PRIVILEGES FOR ROLE iam_migrator IN SCHEMA public REVOKE ALL ON SEQUENCES FROM %I',
-            role_name
-        );
-        EXECUTE format(
-            'ALTER DEFAULT PRIVILEGES FOR ROLE iam_migrator IN SCHEMA public REVOKE ALL ON FUNCTIONS FROM %I',
-            role_name
-        );
+    END LOOP;
+
+    -- Default ACLs belong to the role that creates future objects, not to the
+    -- grantee. Older installations may have created IAM objects as iam_user
+    -- or as the former runtime/operator roles. Clear both global and schema-
+    -- scoped defaults for every known historical object owner.
+    FOREACH owner_name IN ARRAY ARRAY['iam_user', 'iam_migrator', 'iam_runtime', 'iam_operator']
+    LOOP
+        FOREACH role_name IN ARRAY ARRAY['iam_runtime', 'iam_operator']
+        LOOP
+            IF owner_name <> role_name THEN
+                EXECUTE format(
+                    'ALTER DEFAULT PRIVILEGES FOR ROLE %I REVOKE ALL ON TABLES FROM %I',
+                    owner_name, role_name
+                );
+                EXECUTE format(
+                    'ALTER DEFAULT PRIVILEGES FOR ROLE %I REVOKE ALL ON SEQUENCES FROM %I',
+                    owner_name, role_name
+                );
+                EXECUTE format(
+                    'ALTER DEFAULT PRIVILEGES FOR ROLE %I REVOKE ALL ON FUNCTIONS FROM %I',
+                    owner_name, role_name
+                );
+                EXECUTE format(
+                    'ALTER DEFAULT PRIVILEGES FOR ROLE %I IN SCHEMA public REVOKE ALL ON TABLES FROM %I',
+                    owner_name, role_name
+                );
+                EXECUTE format(
+                    'ALTER DEFAULT PRIVILEGES FOR ROLE %I IN SCHEMA public REVOKE ALL ON SEQUENCES FROM %I',
+                    owner_name, role_name
+                );
+                EXECUTE format(
+                    'ALTER DEFAULT PRIVILEGES FOR ROLE %I IN SCHEMA public REVOKE ALL ON FUNCTIONS FROM %I',
+                    owner_name, role_name
+                );
+            END IF;
+        END LOOP;
     END LOOP;
 END;
 $object_privilege_cleanup$;
