@@ -49,12 +49,13 @@ $role_memberships$;
 GRANT CONNECT ON DATABASE rust_iam TO iam_migrator, iam_runtime, iam_operator;
 REVOKE CREATE ON DATABASE rust_iam FROM PUBLIC;
 GRANT CREATE ON DATABASE rust_iam TO iam_migrator;
-REVOKE CREATE ON DATABASE rust_iam FROM iam_runtime, iam_operator;
+REVOKE ALL PRIVILEGES ON DATABASE rust_iam FROM iam_runtime, iam_operator;
+GRANT CONNECT ON DATABASE rust_iam TO iam_runtime, iam_operator;
 
 -- SECURITY DEFINER functions pin search_path to public. Do not allow untrusted
 -- roles to create objects there and shadow trusted tables or functions.
 REVOKE CREATE ON SCHEMA public FROM PUBLIC;
-REVOKE CREATE ON SCHEMA public FROM iam_runtime, iam_operator;
+REVOKE ALL PRIVILEGES ON SCHEMA public FROM iam_runtime, iam_operator;
 GRANT USAGE, CREATE ON SCHEMA public TO iam_migrator;
 GRANT USAGE ON SCHEMA public TO iam_runtime, iam_operator;
 
@@ -71,7 +72,7 @@ BEGIN
           FROM pg_class c
           JOIN pg_namespace n ON n.oid = c.relnamespace
          WHERE n.nspname = 'public'
-           AND c.relowner = 'iam_user'::regrole
+           AND c.relowner IN ('iam_user'::regrole, 'iam_runtime'::regrole, 'iam_operator'::regrole)
            AND c.relkind IN ('r', 'p', 'v', 'm', 'S', 'f')
            AND NOT EXISTS (
                SELECT 1
@@ -104,7 +105,7 @@ BEGIN
           FROM pg_proc p
           JOIN pg_namespace n ON n.oid = p.pronamespace
          WHERE n.nspname = 'public'
-           AND p.proowner = 'iam_user'::regrole
+           AND p.proowner IN ('iam_user'::regrole, 'iam_runtime'::regrole, 'iam_operator'::regrole)
            AND NOT EXISTS (
                SELECT 1
                  FROM pg_depend d
@@ -137,7 +138,7 @@ BEGIN
           FROM pg_type t
           JOIN pg_namespace n ON n.oid = t.typnamespace
          WHERE n.nspname = 'public'
-           AND t.typowner = 'iam_user'::regrole
+           AND t.typowner IN ('iam_user'::regrole, 'iam_runtime'::regrole, 'iam_operator'::regrole)
            AND t.typrelid = 0
            AND t.typtype IN ('b', 'd', 'e', 'r', 'm')
            AND NOT EXISTS (
@@ -163,4 +164,58 @@ BEGIN
     END LOOP;
 END;
 $ownership$;
+
+
+-- Remove legacy direct ACLs before migrations reapply the explicit allow-list.
+-- Column ACLs are separate from table ACLs and are revoked individually.
+DO $object_privilege_cleanup$
+DECLARE
+    role_name TEXT;
+    column_grant RECORD;
+BEGIN
+    FOREACH role_name IN ARRAY ARRAY['iam_runtime', 'iam_operator']
+    LOOP
+        EXECUTE format(
+            'REVOKE ALL PRIVILEGES ON ALL TABLES IN SCHEMA public FROM %I CASCADE',
+            role_name
+        );
+        FOR column_grant IN
+            SELECT table_schema, table_name, column_name, privilege_type
+              FROM information_schema.column_privileges
+             WHERE table_schema = 'public'
+               AND grantee = role_name
+        LOOP
+            EXECUTE format(
+                'REVOKE %s (%I) ON TABLE %I.%I FROM %I CASCADE',
+                column_grant.privilege_type,
+                column_grant.column_name,
+                column_grant.table_schema,
+                column_grant.table_name,
+                role_name
+            );
+        END LOOP;
+        EXECUTE format(
+            'REVOKE ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA public FROM %I CASCADE',
+            role_name
+        );
+        EXECUTE format(
+            'REVOKE ALL PRIVILEGES ON ALL ROUTINES IN SCHEMA public FROM %I CASCADE',
+            role_name
+        );
+        EXECUTE format(
+            'ALTER DEFAULT PRIVILEGES FOR ROLE iam_migrator IN SCHEMA public REVOKE ALL ON TABLES FROM %I',
+            role_name
+        );
+        EXECUTE format(
+            'ALTER DEFAULT PRIVILEGES FOR ROLE iam_migrator IN SCHEMA public REVOKE ALL ON SEQUENCES FROM %I',
+            role_name
+        );
+        EXECUTE format(
+            'ALTER DEFAULT PRIVILEGES FOR ROLE iam_migrator IN SCHEMA public REVOKE ALL ON ROUTINES FROM %I',
+            role_name
+        );
+    END LOOP;
+END;
+$object_privilege_cleanup$;
+
 SQL

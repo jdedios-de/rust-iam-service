@@ -24,6 +24,20 @@ assert_true "operator has only restricted login attributes" "$IAM_OPERATOR_DATAB
     "SELECT rolcanlogin AND NOT rolsuper AND NOT rolcreatedb AND NOT rolcreaterole AND NOT rolreplication AND NOT rolbypassrls AND NOT rolinherit FROM pg_roles WHERE rolname = current_user"
 assert_true "application roles have no incoming or outgoing role memberships" "$IAM_RUNTIME_DATABASE_URL" \
     "SELECT NOT EXISTS (SELECT 1 FROM pg_auth_members WHERE member IN (SELECT oid FROM pg_roles WHERE rolname IN ('iam_migrator', 'iam_runtime', 'iam_operator')) OR roleid IN (SELECT oid FROM pg_roles WHERE rolname IN ('iam_migrator', 'iam_runtime', 'iam_operator')))"
+
+assert_true "runtime has no legacy table or column grants" "$IAM_RUNTIME_DATABASE_URL" \
+    "SELECT NOT has_table_privilege('iam_runtime', 'public.legacy_privilege_probe', 'SELECT') AND NOT has_table_privilege('iam_runtime', 'public.legacy_privilege_probe', 'INSERT') AND NOT has_column_privilege('iam_runtime', 'public.legacy_privilege_probe', 'id', 'UPDATE')"
+assert_true "operator has no legacy column grants" "$IAM_OPERATOR_DATABASE_URL" \
+    "SELECT NOT has_column_privilege('iam_operator', 'public.legacy_privilege_probe', 'id', 'UPDATE')"
+assert_true "runtime has no legacy sequence grants" "$IAM_RUNTIME_DATABASE_URL" \
+    "SELECT NOT has_sequence_privilege('iam_runtime', 'public.legacy_privilege_probe_seq', 'USAGE') AND NOT has_sequence_privilege('iam_runtime', 'public.legacy_privilege_probe_seq', 'SELECT')"
+assert_true "operator has no legacy function grants" "$IAM_OPERATOR_DATABASE_URL" \
+    "SELECT NOT has_function_privilege('iam_operator', 'public.legacy_privilege_probe_fn()', 'EXECUTE')"
+assert_true "legacy runtime-owned table ownership is transferred" "$IAM_RUNTIME_DATABASE_URL" \
+    "SELECT pg_get_userbyid(relowner) = 'iam_migrator' FROM pg_class WHERE oid = 'public.legacy_runtime_owned_probe'::regclass"
+assert_true "legacy operator-owned function ownership is transferred" "$IAM_OPERATOR_DATABASE_URL" \
+    "SELECT pg_get_userbyid(proowner) = 'iam_migrator' FROM pg_proc WHERE oid = 'public.legacy_operator_owned_probe_fn()'::regprocedure"
+
 assert_true "runtime can read identities" "$IAM_RUNTIME_DATABASE_URL" \
     "SELECT has_table_privilege(current_user, 'identities', 'SELECT')"
 assert_true "runtime cannot create objects in the trusted public schema" "$IAM_RUNTIME_DATABASE_URL" \
