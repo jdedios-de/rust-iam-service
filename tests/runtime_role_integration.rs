@@ -7,6 +7,7 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::Arc;
 use uuid::Uuid;
 
+use rust_iam_service::application::ports::password_hasher::PasswordHasher;
 use rust_iam_service::application::ports::auth_rate_limiter::{
     AuthRateLimitScope, AuthRateLimiter, AuthRateLimiterError,
 };
@@ -107,11 +108,17 @@ async fn runtime_role_can_register_login_refresh_and_change_password() {
     let credential_repository = PostgresPasswordCredentialRepository::new(runtime_pool.clone());
     let refresh_repository = PostgresRefreshTokenRepository::new(runtime_pool.clone());
 
+    let invitation_rate_limiter: Arc<dyn AuthRateLimiter> = Arc::new(AllowAllRateLimiter);
+
     let state = AppState {
-        authorization_repository: Arc::new(PostgresAuthorizationRepository::new(runtime_pool.clone())),
+        authorization_repository: Arc::new(PostgresAuthorizationRepository::new(
+            runtime_pool.clone(),
+        )),
         identity_repository: Arc::new(PostgresIdentityRepository::new(runtime_pool.clone())),
         role_repository: Arc::new(PostgresRoleRepository::new(runtime_pool.clone())),
-        tenant_directory_repository: Arc::new(PostgresTenantDirectoryRepository::new(runtime_pool.clone())),
+        tenant_directory_repository: Arc::new(PostgresTenantDirectoryRepository::new(
+            runtime_pool.clone(),
+        )),
         register_identity: Arc::new(RegisterIdentity::new(
             PostgresRegistrationTransaction::new(runtime_pool.clone()),
             Argon2PasswordHasher,
@@ -154,7 +161,7 @@ async fn runtime_role_can_register_login_refresh_and_change_password() {
         manage_invitation: Some(Arc::new(ManageInvitation::new(
             PostgresInvitationRepository::new(runtime_pool.clone()),
             SecureInvitationTokenGenerator,
-            Arc::new(AllowAllRateLimiter),
+            invitation_rate_limiter,
             InvitationPayloadCipher::from_hex_key(&"11".repeat(32))
                 .expect("valid test encryption key"),
             "https://example.test/invitations".to_owned(),
@@ -174,7 +181,7 @@ async fn runtime_role_can_register_login_refresh_and_change_password() {
     .expect("build HTTP test client");
 
     let user_id = Uuid::new_v4();
-    let email = format!("runtime-role-{}@example.invalid", Uuid::new_v4());
+    let email = format!("runtime-role-{}@example.com", Uuid::new_v4());
     let initial_password = "StrongPassword123!";
     let new_password = "DifferentStrongPassword456!";
 
@@ -189,7 +196,11 @@ async fn runtime_role_can_register_login_refresh_and_change_password() {
         }).to_string())
         .dispatch()
         .await;
-    assert_eq!(registration.status(), Status::Ok, "runtime registration should work");
+    assert_eq!(
+        registration.status(),
+        Status::Ok,
+        "runtime registration should work"
+    );
 
     let login = client
         .post("/api/v1/auth/login")
@@ -202,7 +213,10 @@ async fn runtime_role_can_register_login_refresh_and_change_password() {
     let login_body: Value =
         serde_json::from_str(&login.into_string().await.expect("login body"))
             .expect("valid login JSON");
-    let first_refresh_token = login_body["refresh_token"].as_str().expect("refresh token").to_owned();
+    let first_refresh_token = login_body["refresh_token"]
+        .as_str()
+        .expect("refresh token")
+        .to_owned();
     let identity_id = Uuid::parse_str(login_body["identity_id"].as_str().expect("identity id"))
         .expect("valid identity UUID");
 
@@ -212,7 +226,11 @@ async fn runtime_role_can_register_login_refresh_and_change_password() {
         .body(json!({"refresh_token": first_refresh_token}).to_string())
         .dispatch()
         .await;
-    assert_eq!(refresh.status(), Status::Ok, "runtime refresh rotation should work");
+    assert_eq!(
+        refresh.status(),
+        Status::Ok,
+        "runtime refresh rotation should work"
+    );
     let refresh_body: Value =
         serde_json::from_str(&refresh.into_string().await.expect("refresh body"))
             .expect("valid refresh JSON");
@@ -256,7 +274,10 @@ async fn runtime_role_can_register_login_refresh_and_change_password() {
     .fetch_one(&migrator_pool)
     .await
     .expect("read refresh sessions using migrator connection");
-    assert_eq!(active_sessions, 0, "password change revokes all old sessions");
+    assert_eq!(
+        active_sessions, 0,
+        "password change revokes all old sessions"
+    );
 
     let stale_token = client
         .get("/api/v1/auth/verify")
@@ -275,7 +296,11 @@ async fn runtime_role_can_register_login_refresh_and_change_password() {
         .body(json!({"email": email, "password": new_password}).to_string())
         .dispatch()
         .await;
-    assert_eq!(relogin.status(), Status::Ok, "new password should authenticate");
+    assert_eq!(
+        relogin.status(),
+        Status::Ok,
+        "new password should authenticate"
+    );
 
     let audit_chain_valid: bool =
         sqlx::query_scalar("SELECT verify_security_audit_chain()")

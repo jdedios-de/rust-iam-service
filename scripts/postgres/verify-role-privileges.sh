@@ -38,6 +38,14 @@ assert_true "legacy runtime-owned table ownership is transferred" "$IAM_RUNTIME_
 assert_true "legacy operator-owned function ownership is transferred" "$IAM_OPERATOR_DATABASE_URL" \
     "SELECT pg_get_userbyid(proowner) = 'iam_migrator' FROM pg_proc WHERE oid = 'public.legacy_operator_owned_probe_fn()'::regprocedure"
 
+
+assert_true "runtime does not inherit legacy default table grants" "$IAM_RUNTIME_DATABASE_URL" \
+    "SELECT NOT has_table_privilege('iam_runtime', 'public.legacy_default_privilege_probe', 'SELECT')"
+assert_true "runtime does not inherit legacy default sequence grants" "$IAM_RUNTIME_DATABASE_URL" \
+    "SELECT NOT has_sequence_privilege('iam_runtime', 'public.legacy_default_privilege_seq', 'USAGE')"
+assert_true "operator does not inherit legacy default routine grants" "$IAM_OPERATOR_DATABASE_URL" \
+    "SELECT NOT has_function_privilege('iam_operator', 'public.legacy_default_privilege_fn()', 'EXECUTE')"
+
 assert_true "runtime can read identities" "$IAM_RUNTIME_DATABASE_URL" \
     "SELECT has_table_privilege(current_user, 'identities', 'SELECT')"
 assert_true "runtime cannot create objects in the trusted public schema" "$IAM_RUNTIME_DATABASE_URL" \
