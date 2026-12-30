@@ -74,7 +74,7 @@ The audit chain is tamper-evident, not immutable against a database owner or sup
 
 Tracing is currently concentrated on authentication request flows and selected PostgreSQL operations; it is not a trace of every route or SQL statement.
 
-See [Observability](observability/README.md).
+See [Observability](observability/README.md) and the [M8 isolated test environment](docs/M8_TEST_ENVIRONMENT.md) for the separate real-world validation stack.
 
 ## Technology stack
 
