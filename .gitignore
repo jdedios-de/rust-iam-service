@@ -5,6 +5,7 @@
 .env
 .env.*
 !.env.example
+!.env.m8.example
 
 # macOS
 .DS_Store
