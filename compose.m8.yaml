@@ -1,0 +1,63 @@
+# M8 isolated validation stack.
+# Run with: docker compose -p rust-iam-m8 --env-file .env.m8 -f compose.yaml -f compose.m8.yaml ...
+# Requires Docker Compose v2.24.4+ for !reset merge tags.
+services:
+  otel-collector:
+    container_name: !reset null
+    ports: !reset
+      - "127.0.0.1:14317:4317"
+      - "127.0.0.1:14318:4318"
+
+  tempo: {}
+
+  prometheus:
+    ports: !reset
+      - "127.0.0.1:19090:9090"
+
+  grafana:
+    ports: !reset
+      - "127.0.0.1:13000:3000"
+
+  nginx:
+    container_name: !reset null
+    ports: !reset
+      - "127.0.0.1:18080:80"
+    networks:
+      proxy_network:
+        ipv4_address: 172.31.0.2
+
+  migrate: {}
+
+  app:
+    container_name: !reset null
+    environment:
+      TRUSTED_PROXY_CIDRS: 172.31.0.2/32
+    networks:
+      proxy_network:
+        ipv4_address: 172.31.0.3
+
+  postgres:
+    container_name: !reset null
+    ports: !reset
+      - "127.0.0.1:15433:5432"
+
+  redis:
+    container_name: !reset null
+
+networks:
+  proxy_network:
+    ipam:
+      config: !reset
+        - subnet: 172.31.0.0/24
+
+volumes:
+  postgres_data:
+    name: ${COMPOSE_PROJECT_NAME:?Set the M8 Compose project name}-postgres-data
+  redis_data:
+    name: ${COMPOSE_PROJECT_NAME:?Set the M8 Compose project name}-redis-data
+  tempo_data:
+    name: ${COMPOSE_PROJECT_NAME:?Set the M8 Compose project name}-tempo-data
+  prometheus_data:
+    name: ${COMPOSE_PROJECT_NAME:?Set the M8 Compose project name}-prometheus-data
+  grafana_data:
+    name: ${COMPOSE_PROJECT_NAME:?Set the M8 Compose project name}-grafana-data
