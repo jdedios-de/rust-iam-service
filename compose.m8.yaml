@@ -8,7 +8,8 @@ services:
       - "127.0.0.1:14317:4317"
       - "127.0.0.1:14318:4318"
 
-  tempo: {}
+  tempo:
+    ports: !reset []
 
   prometheus:
     ports: !reset
