@@ -1,10 +1,10 @@
 # M8 isolated validation stack.
 # Run with: docker compose -p rust-iam-m8 --env-file .env.m8 -f compose.yaml -f compose.m8.yaml ...
-# Requires Docker Compose v2.24.4+ for !reset merge tags.
+# Requires Docker Compose v2.24.4+ for !override and !reset merge tags.
 services:
   otel-collector:
     container_name: !reset null
-    ports: !reset
+    ports: !override
       - "127.0.0.1:14317:4317"
       - "127.0.0.1:14318:4318"
 
@@ -12,16 +12,16 @@ services:
     ports: !reset []
 
   prometheus:
-    ports: !reset
+    ports: !override
       - "127.0.0.1:19090:9090"
 
   grafana:
-    ports: !reset
+    ports: !override
       - "127.0.0.1:13000:3000"
 
   nginx:
     container_name: !reset null
-    ports: !reset
+    ports: !override
       - "127.0.0.1:18080:80"
     networks:
       proxy_network:
@@ -39,7 +39,7 @@ services:
 
   postgres:
     container_name: !reset null
-    ports: !reset
+    ports: !override
       - "127.0.0.1:15433:5432"
 
   redis:
@@ -48,7 +48,7 @@ services:
 networks:
   proxy_network:
     ipam:
-      config: !reset
+      config: !override
         - subnet: 172.31.0.0/24
 
 volumes:
