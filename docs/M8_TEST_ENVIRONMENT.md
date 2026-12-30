@@ -36,13 +36,15 @@ If that project name or subnet is already in use by another unrelated stack, sto
 
 ```bash
 docker compose version
+bash scripts/m8/preflight-isolation.sh
+
 docker compose -p "$M8_COMPOSE_PROJECT" --env-file .env.m8 -f compose.yaml -f compose.m8.yaml config --quiet
 docker compose -p "$M8_COMPOSE_PROJECT" --env-file .env.m8 -f compose.yaml -f compose.m8.yaml config
 ```
 
 Review the rendered configuration. Confirm there are no fixed `container_name` values, only the M8 loopback ports above are published, the proxy subnet and static IPs are M8-specific, and all five volume names begin with the exact project name.
 
-Do not run a scenario until a separate isolation preflight has recorded the existing and M8 containers, networks, volumes and host port bindings and verified that they do not overlap. The preflight must also verify that the chosen subnet does not overlap any existing Docker network.
+Do not run a scenario until a separate isolation preflight has recorded the existing and M8 containers, networks, volumes and host port bindings and verified that they do not overlap. The read-only preflight script verifies the rendered service configuration, host port bindings, named volumes, fixed IPs, subnet overlap, existing M8 resources and host listeners. It exits without creating, stopping or modifying Docker resources. If it reports a conflict, stop and resolve it before starting the stack.
 
 ## Start and inspect
 
