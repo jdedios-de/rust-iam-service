@@ -15,12 +15,16 @@ fi
 compose=(docker compose -p "$M8_COMPOSE_PROJECT" --env-file .env.m8 -f compose.yaml -f compose.m8.yaml)
 docker compose version
 config="$("${compose[@]}" config --format json)"
+config_file="$(mktemp)"
+trap 'rm -f "$config_file"' EXIT
+printf '%s\n' "$config" > "$config_file"
 
 # Verify the resolved configuration before inspecting host resources.
-python3 - "$M8_COMPOSE_PROJECT" <<'PY' <<<"$config"
+python3 - "$M8_COMPOSE_PROJECT" "$config_file" <<'PY'
 import ipaddress, json, sys
 project = sys.argv[1]
-cfg = json.load(sys.stdin)
+with open(sys.argv[2], encoding="utf-8") as handle:
+    cfg = json.load(handle)
 services = cfg.get("services", {})
 expected_ports = {18080, 15433, 19090, 13000, 14317, 14318}
 published = set()
