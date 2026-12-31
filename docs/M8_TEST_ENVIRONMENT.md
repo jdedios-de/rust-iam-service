@@ -78,6 +78,38 @@ This does not remove named volumes. Preserve them for investigation or remove th
 
 Do not run `down -v`, `docker volume rm`, `docker system prune`, or dependency-stop commands against the normal Rust IAM Compose project. Do not run PostgreSQL/Redis fault injection until the test project identity and its dedicated data volumes have been independently verified.
 
-## M8 scenario prerequisites still outstanding
+## Recorded M8 validation run (2026-12-30)
 
-This Compose environment provides isolation, not proof that every scenario is executable. Before M8-AUTH-002, identify the protected route and verify token-validation telemetry. Before Redis failure, inspect the implementation to select a route that demonstrably invokes the Redis rate limiter. Before PostgreSQL/Redis fault injection, validate recovery behavior and record the exact M8 container IDs. The latency scenario needs a bounded test-only delay mechanism; do not modify production request behavior to simulate it.
+The isolated stack was started and exercised under project `rust-iam-m8`. The observed scenario outcomes are recorded in the [LII M8 validation report](https://github.com/jdedios-de/local-incident-investigator/blob/main/docs/M8_VALIDATION_REPORT.md).
+
+| Scenario | Recorded outcome | Qualification |
+|---|---|---|
+| Invalid credentials | Pass | HTTP 401; Prometheus outcome and Tempo authentication spans captured |
+| Invalid/expired token | Pass with instrumentation limitation | HTTP 401 and HTTP trace captured; no dedicated token-validation child span/outcome |
+| Authenticated identity-read workload | Partial | 30 sequential and 100 concurrent requests succeeded; bounded test, not a capacity benchmark; no route-level Tempo attribution |
+| PostgreSQL outage | Pass for tested path | Readiness and identity read returned 503; recovery verified |
+| Redis outage | Pass for tested paths | Readiness and Redis-backed login returned 503; identity read remained available; recovery verified |
+| LII historical retrieval | Partial / no-match finding remains | Confirmed M8 test incident retrieved; comparator checks exercised; genuinely unrelated TLS/payment-gateway query returned unrelated candidates |
+
+The M8 run demonstrated isolation and the tested failure/recovery paths; it did not establish production readiness or complete the M8 acceptance plan. Performance coverage remains bounded, token-validation instrumentation is limited, and the original real M8 no-match retrieval failure remains open.
+
+### Retrieval follow-up evidence (synthetic only)
+
+A subsequent LII calibration run on 2026-12-31 used a 26-query synthetic fixture (17 calibration queries, 9 held-out queries, only 3 held-out no-match cases). With a 0.80 calibration recall floor:
+
+- Dense using embeddinggemma cosine: held-out query precision/recall 100%/100%, false-accept rate 0%, but candidate precision 60% (4 irrelevant candidates among 10 accepted).
+- Lexical: query precision/recall 66.7%/100%, false-accept rate 100%, candidate precision 21.4%.
+- Hybrid using dense + lexical reciprocal-rank fusion: query precision/recall 71.4%/83.3%, false-accept rate 66.7%, candidate precision 71.4%.
+
+These are synthetic workflow results, not results from the Rust IAM M8 service dataset. They do not fix or supersede the real M8 no-match finding, and they do not justify enabling a production threshold or changing the runtime default. Dense is the target for a direct real-M8 comparison against hybrid using identical reviewed incidents and queries. See the [detailed LII validation report](https://github.com/jdedios-de/local-incident-investigator/blob/main/docs/M8_VALIDATION_REPORT.md) for per-mode metrics and caveats.
+
+### Remaining M8 work
+
+- Add or decide on dedicated token-validation telemetry, then repeat AUTH-002 if required by acceptance criteria.
+- Repeat identity-read performance tests with an agreed workload and inspect Tempo spans for attribution; do not treat the small bounded run as capacity evidence.
+- Compare dense and hybrid retrieval against the same real M8 incident records and labelled answerable/no-match queries. Measure correct retrieval, irrelevant candidates, false acceptance, false rejection and ranking quality.
+- Resolve or explicitly disposition the genuine no-match retrieval finding with regression coverage.
+- Archive sanitized raw request, Prometheus and Tempo evidence with query windows and test identifiers.
+- Verify the M8 test identity and temporary LII SQLite/Qdrant data lifecycle.
+- The M8 stack was still running at the end of the recorded session. Verify its current state before cleanup; when closing the run, stop only the isolated project using the safe cleanup command above. Do not remove volumes without explicit approval.
+
